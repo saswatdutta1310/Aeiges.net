@@ -1,0 +1,44 @@
+use clap::Parser;
+use std::time::Duration;
+
+#[derive(Debug, Clone, Parser)]
+#[command(
+    name = "aegisd",
+    version,
+    about = "Aegis-Net Linux data-plane daemon (telemetry, chaos proxy, process sandbox)"
+)]
+pub struct AgentConfig {
+    /// Unique node identifier reported to aegis-hub (defaults to system hostname).
+    #[arg(long, env = "AEGIS_NODE_ID")]
+    pub node_id: Option<String>,
+
+    /// Control plane endpoint (e.g. http://127.0.0.1:50051 or unix:///run/aegis/aegis-hub.sock).
+    #[arg(
+        long,
+        env = "AEGIS_HUB_ENDPOINT",
+        default_value = "http://127.0.0.1:50051"
+    )]
+    pub hub_endpoint: String,
+
+    /// Telemetry collection interval in milliseconds.
+    #[arg(long, env = "AEGIS_INTERVAL_MS", default_value_t = 100)]
+    pub interval_ms: u64,
+
+    /// Bounded offline TelemetryFrame ring buffer capacity.
+    #[arg(long, env = "AEGIS_RING_CAPACITY", default_value_t = 64)]
+    pub ring_capacity: usize,
+
+    /// Maximum number of processes emitted per TelemetryFrame (0 = unlimited).
+    #[arg(long, env = "AEGIS_MAX_PROCESSES", default_value_t = 64)]
+    pub max_processes: usize,
+
+    /// Optional duration in seconds before clean self-shutdown (useful for smoke tests).
+    #[arg(long, env = "AEGIS_RUN_SECS")]
+    pub run_secs: Option<u64>,
+}
+
+impl AgentConfig {
+    pub fn collection_interval(&self) -> Duration {
+        Duration::from_millis(self.interval_ms.max(20))
+    }
+}

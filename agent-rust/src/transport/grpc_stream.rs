@@ -1,0 +1,293 @@
+use crate::collector::self_health::read_self_rss_bytes;
+use crate::proto::aegis::v1::control_service_client::ControlServiceClient;
+use crate::proto::aegis::v1::telemetry_service_client::TelemetryServiceClient;
+use crate::proto::aegis::v1::{
+    agent_control_event, hub_control_command, AgentControlEvent, AgentHeartbeat, AgentHello,
+    ReconcileResult, TelemetryFrame,
+};
+use crate::transport::uds::connect_channel;
+use crate::transport::SharedTransportState;
+use std::path::Path;
+use std::pin::Pin;
+use std::sync::atomic::Ordering;
+use std::task::{Context, Poll};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::{mpsc, watch};
+use tonic::transport::Channel;
+use tracing::{debug, info, warn};
+
+struct ChannelStream<T> {
+    rx: mpsc::Receiver<T>,
+}
+
+impl<T> tonic::codegen::tokio_stream::Stream for ChannelStream<T> {
+    type Item = T;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.rx.poll_recv(cx)
+    }
+}
+
+pub struct NodeIdentity {
+    pub node_id: String,
+    pub hostname: String,
+    pub kernel_version: String,
+    pub page_size: u64,
+}
+
+pub async fn run_transport(
+    endpoint: String,
+    identity: NodeIdentity,
+    state: SharedTransportState,
+    mut shutdown_rx: watch::Receiver<bool>,
+) {
+    let mut backoff = Duration::from_millis(250);
+    let max_backoff = Duration::from_secs(5);
+
+    loop {
+        if *shutdown_rx.borrow() {
+            break;
+        }
+
+        match connect_channel(&endpoint).await {
+            Ok(channel) => {
+                info!(%endpoint, "connected to aegis-hub gRPC channel");
+                backoff = Duration::from_millis(250);
+
+                let telem_fut =
+                    run_telemetry_session(channel.clone(), state.clone(), shutdown_rx.clone());
+                let ctrl_fut =
+                    run_control_session(channel, &identity, state.clone(), shutdown_rx.clone());
+
+                tokio::select! {
+                    res = telem_fut => {
+                        if let Err(err) = res {
+                            warn!(error = %err, "telemetry stream ended");
+                        }
+                    }
+                    res = ctrl_fut => {
+                        if let Err(err) = res {
+                            warn!(error = %err, "control stream ended");
+                        }
+                    }
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                debug!(%endpoint, error = %err, backoff_ms = backoff.as_millis() as u64, "hub unreachable, buffering locally");
+            }
+        }
+
+        if *shutdown_rx.borrow() {
+            break;
+        }
+
+        tokio::select! {
+            _ = tokio::time::sleep(backoff) => {}
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+        }
+        backoff = (backoff * 2).min(max_backoff);
+    }
+
+    info!("transport loop stopped cleanly");
+}
+
+async fn run_telemetry_session(
+    channel: Channel,
+    state: SharedTransportState,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> Result<(), tonic::Status> {
+    let mut client = TelemetryServiceClient::new(channel);
+    let (tx, rx) = mpsc::channel::<TelemetryFrame>(16);
+
+    let response = client.stream_telemetry(ChannelStream { rx }).await?;
+    let mut inbound = response.into_inner();
+
+    let state_send = state.clone();
+    let mut shutdown_send = shutdown_rx.clone();
+    let sender_task = tokio::spawn(async move {
+        loop {
+            let next_frame = state_send.pop_frame();
+            match next_frame {
+                Some(frame) => {
+                    if tx.send(frame).await.is_err() {
+                        break;
+                    }
+                }
+                None => {
+                    tokio::select! {
+                        _ = state_send.notify.notified() => {}
+                        _ = shutdown_send.changed() => {
+                            if *shutdown_send.borrow() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if *shutdown_send.borrow() {
+                break;
+            }
+        }
+    });
+
+    loop {
+        tokio::select! {
+            msg = inbound.message() => {
+                match msg? {
+                    Some(ack) => {
+                        if ack.suggested_interval_ms >= 20 {
+                            state
+                                .interval_ms
+                                .store(u64::from(ack.suggested_interval_ms), Ordering::Relaxed);
+                        }
+                        if ack.hub_dropped_broadcasts > 0 {
+                            debug!(
+                                acked_seq = ack.acked_seq,
+                                hub_dropped = ack.hub_dropped_broadcasts,
+                                "telemetry ack received"
+                            );
+                        }
+                    }
+                    None => break,
+                }
+            }
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+        }
+    }
+
+    sender_task.abort();
+    Ok(())
+}
+
+async fn run_control_session(
+    channel: Channel,
+    identity: &NodeIdentity,
+    state: SharedTransportState,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> Result<(), tonic::Status> {
+    let mut client = ControlServiceClient::new(channel);
+    let (tx, rx) = mpsc::channel::<AgentControlEvent>(16);
+
+    let cgroups_v2_available = Path::new("/sys/fs/cgroup/cgroup.controllers").exists();
+    let namespaces_available = Path::new("/proc/self/ns/pid").exists();
+
+    let hello = AgentControlEvent {
+        node_id: identity.node_id.clone(),
+        hostname: identity.hostname.clone(),
+        sent_at_ns: now_ns(),
+        payload: Some(agent_control_event::Payload::Hello(AgentHello {
+            agent_version: env!("CARGO_PKG_VERSION").to_owned(),
+            kernel_version: identity.kernel_version.clone(),
+            cgroups_v2_available,
+            namespaces_available,
+            applied_generation: state.applied_generation.load(Ordering::Relaxed),
+            applied_config_hash: state.applied_config_hash(),
+        })),
+    };
+    let _ = tx.send(hello).await;
+
+    let response = client.connect_control(ChannelStream { rx }).await?;
+    let mut inbound = response.into_inner();
+    let mut heartbeat_tick = tokio::time::interval(Duration::from_secs(5));
+    heartbeat_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        tokio::select! {
+            msg = inbound.message() => {
+                match msg? {
+                    Some(cmd) => {
+                        match cmd.payload {
+                            Some(hub_control_command::Payload::Ping(ping)) => {
+                                debug!(nonce = ping.nonce, command_id = %cmd.command_id, "control ping received");
+                            }
+                            Some(hub_control_command::Payload::ApplyState(desired)) => {
+                                info!(
+                                    generation = desired.generation,
+                                    config_hash = %desired.config_hash,
+                                    routes = desired.proxy_routes.len(),
+                                    sandboxes = desired.sandboxes.len(),
+                                    "received DesiredState snapshot"
+                                );
+                                if desired.telemetry_interval_ms >= 20 {
+                                    state
+                                        .interval_ms
+                                        .store(u64::from(desired.telemetry_interval_ms), Ordering::Relaxed);
+                                }
+                                state
+                                    .applied_generation
+                                    .store(desired.generation, Ordering::Relaxed);
+                                state.set_applied_config_hash(&desired.config_hash);
+
+                                let ack = AgentControlEvent {
+                                    node_id: identity.node_id.clone(),
+                                    hostname: identity.hostname.clone(),
+                                    sent_at_ns: now_ns(),
+                                    payload: Some(agent_control_event::Payload::ReconcileResult(
+                                        ReconcileResult {
+                                            generation: desired.generation,
+                                            config_hash: desired.config_hash,
+                                            success: true,
+                                            error_message: String::new(),
+                                            active_route_ids: Vec::new(),
+                                            active_sandbox_ids: Vec::new(),
+                                        },
+                                    )),
+                                };
+                                if tx.send(ack).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Some(hub_control_command::Payload::SandboxSignal(sig)) => {
+                                debug!(sandbox_id = %sig.sandbox_id, signal = sig.signal, "sandbox signal received");
+                            }
+                            None => {}
+                        }
+                    }
+                    None => break,
+                }
+            }
+            _ = heartbeat_tick.tick() => {
+                let hb = AgentControlEvent {
+                    node_id: identity.node_id.clone(),
+                    hostname: identity.hostname.clone(),
+                    sent_at_ns: now_ns(),
+                    payload: Some(agent_control_event::Payload::Heartbeat(AgentHeartbeat {
+                        applied_generation: state.applied_generation.load(Ordering::Relaxed),
+                        applied_config_hash: state.applied_config_hash(),
+                        agent_rss_bytes: read_self_rss_bytes(identity.page_size),
+                    })),
+                };
+                if tx.send(hb).await.is_err() {
+                    break;
+                }
+            }
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn now_ns() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
