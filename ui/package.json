@@ -1,0 +1,19 @@
+{
+  "name": "aegis-net-ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aegis-Net Presentation Plane monorepo (@aegis/core, web, tui)",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "ts-proto": "^2.23.11",
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

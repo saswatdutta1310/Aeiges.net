@@ -1,0 +1,6 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+verifyDepsBeforeRun: false
+minimumReleaseAgeExclude:
+  - ts-proto@2.23.11
