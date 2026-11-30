@@ -1,0 +1,35 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Go binaries & test outputs
+bin/
+hub-go/bin/
+*.out
+coverage.*
+
+# Node / pnpm / Vite
+node_modules/
+dist/
+.vite/
+.pnpm-store/
+*.tsbuildinfo
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# BadgerDB local data & runtime sockets
+data/
+*.db
+*.sst
+*.vlog
+*.sock
+*.pid
+
+# Editor & OS artifacts
+.DS_Store
+*.swp
+*.swo
+.idea/

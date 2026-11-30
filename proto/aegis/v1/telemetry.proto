@@ -1,0 +1,262 @@
+syntax = "proto3";
+
+package aegis.v1;
+
+option go_package = "github.com/aegis-net/aegis-hub/gen/aegis/v1;aegisv1";
+
+// TelemetryService ingests high-frequency telemetry streams from Rust data-plane
+// agents (`aegisd`) into the Go control-plane hub (`aegis-hub`).
+service TelemetryService {
+  // Bidirectional stream: agent emits TelemetryFrame batches at configured
+  // intervals (default 100ms); hub returns TelemetryAck watermarks and optional
+  // cadence/backpressure hints.
+  rpc StreamTelemetry(stream TelemetryFrame) returns (stream TelemetryAck);
+}
+
+// TelemetryFrame is a single periodic snapshot + event batch emitted by aegisd.
+message TelemetryFrame {
+  string node_id = 1;
+  string hostname = 2;
+  string kernel_version = 3;
+  uint64 seq = 4;
+  uint64 timestamp_ns = 5;
+
+  HostMetrics host = 6;
+  repeated ProcessMetrics processes = 7;
+  repeated SocketEntry sockets = 8;
+  repeated ProxyFlowEvent proxy_flows = 9;
+  repeated ProxyRouteStats proxy_stats = 10;
+  repeated SandboxStatus sandboxes = 11;
+  AgentHealth agent_health = 12;
+}
+
+// TelemetryAck acknowledges ingested sequence watermarks from the hub.
+message TelemetryAck {
+  uint64 acked_seq = 1;
+  uint64 server_timestamp_ns = 2;
+  // Optional hub-requested sampling override in milliseconds (0 = unchanged).
+  uint32 suggested_interval_ms = 3;
+  uint64 hub_dropped_broadcasts = 4;
+}
+
+// HostMetrics captures system-wide CPU jiffies, memory, load, and PSI stats
+// parsed directly from /proc/stat, /proc/meminfo, /proc/loadavg, /proc/uptime.
+message HostMetrics {
+  CpuJiffies cpu_total = 1;
+  repeated CpuJiffies cpu_cores = 2;
+  double cpu_usage_percent = 3;
+
+  uint64 mem_total_bytes = 4;
+  uint64 mem_free_bytes = 5;
+  uint64 mem_available_bytes = 6;
+  uint64 mem_buffers_bytes = 7;
+  uint64 mem_cached_bytes = 8;
+  uint64 swap_total_bytes = 9;
+  uint64 swap_free_bytes = 10;
+
+  double load_avg_1m = 11;
+  double load_avg_5m = 12;
+  double load_avg_15m = 13;
+  uint64 uptime_secs = 14;
+  uint32 num_cpus = 15;
+  uint64 context_switches = 16;
+  uint64 interrupts = 17;
+  uint64 procs_running = 18;
+  uint64 procs_blocked = 19;
+
+  // Linux Pressure Stall Information (/proc/pressure/*), when available.
+  PressureMetrics psi_cpu = 20;
+  PressureMetrics psi_memory = 21;
+  PressureMetrics psi_io = 22;
+}
+
+message CpuJiffies {
+  uint32 core_id = 1; // 0xFFFFFFFF for aggregate "cpu"
+  uint64 user = 2;
+  uint64 nice = 3;
+  uint64 system = 4;
+  uint64 idle = 5;
+  uint64 iowait = 6;
+  uint64 irq = 7;
+  uint64 softirq = 8;
+  uint64 steal = 9;
+}
+
+message PressureMetrics {
+  double some_avg10 = 1;
+  double some_avg60 = 2;
+  double full_avg10 = 3;
+  double full_avg60 = 4;
+}
+
+enum ProcessState {
+  PROCESS_STATE_UNSPECIFIED = 0;
+  PROCESS_STATE_RUNNING = 1;
+  PROCESS_STATE_SLEEPING = 2;
+  PROCESS_STATE_DISK_SLEEP = 3;
+  PROCESS_STATE_ZOMBIE = 4;
+  PROCESS_STATE_STOPPED = 5;
+  PROCESS_STATE_IDLE = 6;
+}
+
+// ProcessMetrics captures per-PID data from /proc/[pid]/{stat,io,status,cmdline}.
+message ProcessMetrics {
+  uint32 pid = 1;
+  uint32 ppid = 2;
+  uint32 uid = 3;
+  string comm = 4;
+  string cmdline = 5;
+  ProcessState state = 6;
+  uint32 num_threads = 7;
+
+  uint64 utime_ticks = 8;
+  uint64 stime_ticks = 9;
+  double cpu_percent = 10;
+
+  uint64 rss_bytes = 11;
+  uint64 vms_bytes = 12;
+  uint64 minor_faults = 13;
+  uint64 major_faults = 14;
+
+  // From /proc/[pid]/io (may be zero if unprivileged for other UIDs).
+  uint64 io_read_bytes = 15;
+  uint64 io_write_bytes = 16;
+  uint64 io_rchar = 17;
+  uint64 io_wchar = 18;
+
+  // Non-empty when process belongs to an aegis-managed sandbox cgroup.
+  string sandbox_id = 19;
+  string cgroup_path = 20;
+}
+
+enum SocketProtocol {
+  SOCKET_PROTOCOL_UNSPECIFIED = 0;
+  SOCKET_PROTOCOL_TCP = 1;
+  SOCKET_PROTOCOL_TCP6 = 2;
+  SOCKET_PROTOCOL_UDP = 3;
+  SOCKET_PROTOCOL_UDP6 = 4;
+}
+
+enum TcpState {
+  TCP_STATE_UNSPECIFIED = 0;
+  TCP_STATE_ESTABLISHED = 1;
+  TCP_STATE_SYN_SENT = 2;
+  TCP_STATE_SYN_RECV = 3;
+  TCP_STATE_FIN_WAIT1 = 4;
+  TCP_STATE_FIN_WAIT2 = 5;
+  TCP_STATE_TIME_WAIT = 6;
+  TCP_STATE_CLOSE = 7;
+  TCP_STATE_CLOSE_WAIT = 8;
+  TCP_STATE_LAST_ACK = 9;
+  TCP_STATE_LISTEN = 10;
+  TCP_STATE_CLOSING = 11;
+}
+
+// SocketEntry represents an active kernel socket parsed from /proc/net/tcp{,6}.
+message SocketEntry {
+  SocketProtocol protocol = 1;
+  string local_addr = 2;
+  uint32 local_port = 3;
+  string remote_addr = 4;
+  uint32 remote_port = 5;
+  TcpState state = 6;
+  uint64 inode = 7;
+  uint32 uid = 8;
+  uint32 pid = 9; // 0 if unresolved
+  string process_comm = 10;
+  uint64 tx_queue_bytes = 11;
+  uint64 rx_queue_bytes = 12;
+}
+
+enum ProxyProtocol {
+  PROXY_PROTOCOL_UNSPECIFIED = 0;
+  PROXY_PROTOCOL_TCP = 1;
+  PROXY_PROTOCOL_HTTP = 2;
+}
+
+enum FaultType {
+  FAULT_TYPE_NONE = 0;
+  FAULT_TYPE_LATENCY = 1;
+  FAULT_TYPE_PACKET_DROP = 2;
+  FAULT_TYPE_HTTP_ABORT = 3;
+  FAULT_TYPE_BANDWIDTH_THROTTLE = 4;
+}
+
+// ProxyFlowEvent represents a single L4/L7 flow or HTTP transaction handled by
+// the agent's chaos reverse proxy.
+message ProxyFlowEvent {
+  uint64 flow_id = 1;
+  uint64 timestamp_ns = 2;
+  string route_id = 3;
+  ProxyProtocol protocol = 4;
+
+  string source_addr = 5;
+  uint32 source_port = 6;
+  string dest_addr = 7;
+  uint32 dest_port = 8;
+
+  string http_method = 9;
+  string http_path = 10;
+  uint32 http_status = 11;
+
+  uint64 bytes_in = 12;
+  uint64 bytes_out = 13;
+  uint64 latency_ns = 14;
+
+  FaultType injected_fault = 15;
+  uint64 injected_delay_ns = 16;
+  bool dropped = 17;
+  string error_message = 18;
+}
+
+// ProxyRouteStats aggregates counters per configured chaos proxy route.
+message ProxyRouteStats {
+  string route_id = 1;
+  string listen_addr = 2;
+  string upstream_addr = 3;
+  ProxyProtocol protocol = 4;
+  bool active = 5;
+
+  uint64 active_connections = 6;
+  uint64 total_requests = 7;
+  uint64 total_bytes_in = 8;
+  uint64 total_bytes_out = 9;
+  uint64 faults_injected = 10;
+  uint64 dropped_connections = 11;
+  uint64 throttled_bytes = 12;
+}
+
+enum SandboxLifecycleState {
+  SANDBOX_LIFECYCLE_UNSPECIFIED = 0;
+  SANDBOX_LIFECYCLE_PENDING = 1;
+  SANDBOX_LIFECYCLE_RUNNING = 2;
+  SANDBOX_LIFECYCLE_STOPPED = 3;
+  SANDBOX_LIFECYCLE_EXITED = 4;
+  SANDBOX_LIFECYCLE_FAILED = 5;
+}
+
+// SandboxStatus reports live state and cgroups v2 accounting for an isolated process.
+message SandboxStatus {
+  string sandbox_id = 1;
+  string name = 2;
+  uint32 pid = 3;
+  SandboxLifecycleState state = 4;
+  int32 exit_code = 5;
+  string cgroup_path = 6;
+  uint64 memory_current_bytes = 7;
+  uint64 memory_limit_bytes = 8;
+  uint64 cpu_usage_usec = 9;
+  uint64 started_at_ns = 10;
+  string error_message = 11;
+}
+
+// AgentHealth monitors the data-plane daemon's own footprint (<8 MB RSS target).
+message AgentHealth {
+  uint64 rss_bytes = 1;
+  uint64 collection_duration_us = 2;
+  uint64 dropped_frames = 3;
+  uint64 applied_config_generation = 4;
+  string applied_config_hash = 5;
+  uint32 active_sandboxes = 6;
+  uint32 active_proxy_routes = 7;
+}

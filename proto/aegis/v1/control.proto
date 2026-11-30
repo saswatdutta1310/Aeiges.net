@@ -1,0 +1,237 @@
+syntax = "proto3";
+
+package aegis.v1;
+
+option go_package = "github.com/aegis-net/aegis-hub/gen/aegis/v1;aegisv1";
+
+import "aegis/v1/telemetry.proto";
+
+// ControlService maintains the persistent bidirectional control channel between
+// `aegis-hub` and each `aegisd` agent for desired-state reconciliation.
+service ControlService {
+  rpc ConnectControl(stream AgentControlEvent) returns (stream HubControlCommand);
+}
+
+// OperatorService exposes control-plane management RPCs consumed by `aegisctl`
+// and administrative automation.
+service OperatorService {
+  rpc ListNodes(ListNodesRequest) returns (ListNodesResponse);
+  rpc GetDesiredState(GetDesiredStateRequest) returns (DesiredState);
+  rpc UpsertProxyRoute(UpsertProxyRouteRequest) returns (DesiredState);
+  rpc DeleteProxyRoute(DeleteProxyRouteRequest) returns (DesiredState);
+  rpc UpsertSandbox(UpsertSandboxRequest) returns (DesiredState);
+  rpc DeleteSandbox(DeleteSandboxRequest) returns (DesiredState);
+}
+
+// AgentControlEvent is sent from aegisd to aegis-hub on the control stream.
+message AgentControlEvent {
+  string node_id = 1;
+  string hostname = 2;
+  uint64 sent_at_ns = 3;
+
+  oneof payload {
+    AgentHello hello = 4;
+    ReconcileResult reconcile_result = 5;
+    AgentHeartbeat heartbeat = 6;
+  }
+}
+
+message AgentHello {
+  string agent_version = 1;
+  string kernel_version = 2;
+  bool cgroups_v2_available = 3;
+  bool namespaces_available = 4;
+  uint64 applied_generation = 5;
+  string applied_config_hash = 6;
+}
+
+message ReconcileResult {
+  uint64 generation = 1;
+  string config_hash = 2;
+  bool success = 3;
+  string error_message = 4;
+  repeated string active_route_ids = 5;
+  repeated string active_sandbox_ids = 6;
+}
+
+message AgentHeartbeat {
+  uint64 applied_generation = 1;
+  string applied_config_hash = 2;
+  uint64 agent_rss_bytes = 3;
+}
+
+// HubControlCommand is pushed from aegis-hub to aegisd upon desired-state diff
+// or explicit operator command.
+message HubControlCommand {
+  string command_id = 1;
+  uint64 issued_at_ns = 2;
+
+  oneof payload {
+    DesiredState apply_state = 3;
+    SandboxSignal sandbox_signal = 4;
+    Ping ping = 5;
+  }
+}
+
+message Ping {
+  uint64 nonce = 1;
+}
+
+enum SandboxSignalType {
+  SANDBOX_SIGNAL_UNSPECIFIED = 0;
+  SANDBOX_SIGNAL_START = 1;
+  SANDBOX_SIGNAL_STOP = 2;
+  SANDBOX_SIGNAL_KILL = 3;
+  SANDBOX_SIGNAL_RESTART = 4;
+}
+
+message SandboxSignal {
+  string sandbox_id = 1;
+  SandboxSignalType signal = 2;
+}
+
+// DesiredState is the complete atomic configuration snapshot for a node.
+message DesiredState {
+  string node_id = 1;
+  uint64 generation = 2;
+  string config_hash = 3;
+  uint32 telemetry_interval_ms = 4;
+  repeated ProxyRouteConfig proxy_routes = 5;
+  repeated SandboxSpec sandboxes = 6;
+}
+
+// ProxyRouteConfig defines an L4/L7 chaos reverse proxy listener and upstream.
+message ProxyRouteConfig {
+  string route_id = 1;
+  string listen_addr = 2;
+  string upstream_addr = 3;
+  ProxyProtocol protocol = 4;
+  bool enabled = 5;
+  ChaosPolicy chaos = 6;
+  uint32 connect_timeout_ms = 7;
+}
+
+// ChaosPolicy specifies composable fault injection primitives on a proxy route.
+message ChaosPolicy {
+  bool enabled = 1;
+  LatencyFault latency = 2;
+  DropFault drop = 3;
+  HttpFault http_fault = 4;
+  ThrottleFault throttle = 5;
+}
+
+message LatencyFault {
+  // Probability in [0.0, 1.0].
+  double probability = 1;
+  uint32 delay_ms = 2;
+  uint32 jitter_ms = 3;
+}
+
+message DropFault {
+  // Probability in [0.0, 1.0].
+  double probability = 1;
+  // When true, send TCP RST / SO_LINGER abort instead of clean close.
+  bool reset_connection = 2;
+}
+
+message HttpFault {
+  // Probability in [0.0, 1.0].
+  double probability = 1;
+  uint32 status_code = 2; // e.g., 503
+  string body = 3;
+  string match_path_prefix = 4;
+  repeated string match_methods = 5;
+}
+
+message ThrottleFault {
+  // Token-bucket refill rate in bytes/sec (0 = unlimited).
+  uint64 bytes_per_sec = 1;
+  // Token-bucket burst capacity in bytes.
+  uint64 burst_bytes = 2;
+}
+
+enum SandboxDesiredState {
+  SANDBOX_DESIRED_UNSPECIFIED = 0;
+  SANDBOX_DESIRED_RUNNING = 1;
+  SANDBOX_DESIRED_STOPPED = 2;
+}
+
+// SandboxSpec defines a Linux namespace + cgroups v2 isolated workload.
+message SandboxSpec {
+  string sandbox_id = 1;
+  string name = 2;
+  string command = 3;
+  repeated string args = 4;
+  string working_dir = 5;
+  map<string, string> env = 6;
+  NamespaceConfig namespaces = 7;
+  CgroupLimits cgroup_limits = 8;
+  SandboxDesiredState desired_state = 9;
+}
+
+message NamespaceConfig {
+  bool isolate_pid = 1;
+  bool isolate_net = 2;
+  bool isolate_mnt = 3;
+  bool isolate_uts = 4;
+  bool isolate_ipc = 5;
+  bool isolate_user = 6;
+}
+
+message CgroupLimits {
+  // Mapped to cgroup v2 `memory.max` (0 = unlimited).
+  uint64 memory_max_bytes = 1;
+  // Mapped to cgroup v2 `memory.high` (0 = unlimited).
+  uint64 memory_high_bytes = 2;
+  // Mapped to cgroup v2 `cpu.max` quota in microseconds per period.
+  uint64 cpu_quota_us = 3;
+  // Mapped to cgroup v2 `cpu.max` period in microseconds (default 100000).
+  uint64 cpu_period_us = 4;
+  // Mapped to cgroup v2 `pids.max` (0 = unlimited).
+  uint64 pids_max = 5;
+}
+
+// --- OperatorService messages ---
+
+message NodeSummary {
+  string node_id = 1;
+  string hostname = 2;
+  string kernel_version = 3;
+  bool connected = 4;
+  uint64 last_seen_ns = 5;
+  uint64 applied_generation = 6;
+  uint64 desired_generation = 7;
+  uint64 agent_rss_bytes = 8;
+  uint32 active_routes = 9;
+  uint32 active_sandboxes = 10;
+}
+
+message ListNodesRequest {}
+
+message ListNodesResponse {
+  repeated NodeSummary nodes = 1;
+}
+
+message GetDesiredStateRequest {
+  string node_id = 1;
+}
+
+message UpsertProxyRouteRequest {
+  string node_id = 1;
+  ProxyRouteConfig route = 2;
+}
+
+message DeleteProxyRouteRequest {
+  string node_id = 1;
+  string route_id = 2;
+}
+
+message UpsertSandboxRequest {
+  string node_id = 1;
+  SandboxSpec sandbox = 2;
+}
+
+message DeleteSandboxRequest {
+  string node_id = 1;
+  string sandbox_id = 2;
+}
