@@ -8,6 +8,7 @@ use crate::collector::proc_net::NetCollector;
 use crate::collector::proc_pid::PidCollector;
 use crate::collector::self_health::read_self_rss_bytes;
 use crate::proto::aegis::v1::{AgentHealth, TelemetryFrame};
+use crate::reconciler::SharedReconciler;
 use nix::unistd::{sysconf, SysconfVar};
 use std::fs;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -88,6 +89,7 @@ impl TelemetryCollector {
         dropped_frames: u64,
         applied_config_generation: u64,
         applied_config_hash: &str,
+        reconciler: &SharedReconciler,
     ) -> TelemetryFrame {
         let started = Instant::now();
         let elapsed_secs = self
@@ -101,6 +103,8 @@ impl TelemetryCollector {
             .pids
             .collect(&mut self.scratch, elapsed_secs, self.max_processes);
         let sockets = self.net.collect(&mut self.scratch, &self.pids);
+        let (proxy_flows, proxy_stats, sandboxes, active_proxy_routes, active_sandboxes) =
+            reconciler.collect_runtime_snapshot();
 
         let duration_us = started.elapsed().as_micros() as u64;
         let rss_bytes = read_self_rss_bytes(self.page_size);
@@ -118,17 +122,17 @@ impl TelemetryCollector {
             host: Some(host),
             processes,
             sockets,
-            proxy_flows: Vec::new(),
-            proxy_stats: Vec::new(),
-            sandboxes: Vec::new(),
+            proxy_flows,
+            proxy_stats,
+            sandboxes,
             agent_health: Some(AgentHealth {
                 rss_bytes,
                 collection_duration_us: duration_us,
                 dropped_frames,
                 applied_config_generation,
                 applied_config_hash: applied_config_hash.to_owned(),
-                active_sandboxes: 0,
-                active_proxy_routes: 0,
+                active_sandboxes,
+                active_proxy_routes,
             }),
         }
     }

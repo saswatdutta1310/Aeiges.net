@@ -2,6 +2,9 @@ mod collector;
 mod config;
 mod error;
 mod proto;
+mod proxy;
+mod reconciler;
+mod sandbox;
 mod transport;
 
 use anyhow::Context;
@@ -9,6 +12,7 @@ use clap::Parser;
 use collector::self_health::read_self_rss_bytes;
 use collector::TelemetryCollector;
 use config::AgentConfig;
+use reconciler::StateReconciler;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -55,6 +59,7 @@ async fn async_main(cfg: AgentConfig) -> anyhow::Result<()> {
 
     let initial_interval = cfg.collection_interval();
     let state = TransportState::new(cfg.ring_capacity, initial_interval.as_millis() as u64);
+    let reconciler = StateReconciler::new(cfg.flow_ring_capacity, &cfg.cgroup_root, state.clone());
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let collector_stop = Arc::new(AtomicBool::new(false));
 
@@ -64,12 +69,14 @@ async fn async_main(cfg: AgentConfig) -> anyhow::Result<()> {
         endpoint = %cfg.hub_endpoint,
         interval_ms = cfg.interval_ms,
         ring_capacity = cfg.ring_capacity,
+        cgroup_root = %cfg.cgroup_root,
         initial_rss_kb = read_self_rss_bytes(page_size) / 1024,
         "starting aegisd data-plane daemon"
     );
 
     // Dedicated OS thread owns TelemetryCollector with zero async lock contention.
     let collector_state = state.clone();
+    let collector_reconciler = reconciler.clone();
     let collector_flag = collector_stop.clone();
     let collector_handle = std::thread::Builder::new()
         .name("aegis-collector".into())
@@ -81,7 +88,8 @@ async fn async_main(cfg: AgentConfig) -> anyhow::Result<()> {
                 let gen = collector_state.applied_generation.load(Ordering::Relaxed);
                 let hash = collector_state.applied_config_hash();
 
-                let frame = collector.collect_frame(seq, dropped, gen, &hash);
+                let frame =
+                    collector.collect_frame(seq, dropped, gen, &hash, &collector_reconciler);
                 seq = seq.wrapping_add(1);
                 collector_state.push_frame(frame);
 
@@ -100,6 +108,7 @@ async fn async_main(cfg: AgentConfig) -> anyhow::Result<()> {
         cfg.hub_endpoint.clone(),
         identity,
         state.clone(),
+        reconciler.clone(),
         shutdown_rx,
     ));
 
@@ -117,6 +126,7 @@ async fn async_main(cfg: AgentConfig) -> anyhow::Result<()> {
 
     collector_stop.store(true, Ordering::Relaxed);
     let _ = shutdown_tx.send(true);
+    reconciler.shutdown().await;
     let _ = tokio::time::timeout(Duration::from_secs(2), transport_task).await;
     let _ = collector_handle.join();
 

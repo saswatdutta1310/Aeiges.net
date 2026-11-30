@@ -29,7 +29,7 @@ impl HostCollector {
             if let Some(ref prev) = self.prev_total {
                 metrics.cpu_usage_percent = compute_cpu_percent(prev, cur_total);
             }
-            self.prev_total = Some(cur_total.clone());
+            self.prev_total = Some(*cur_total);
         }
 
         if read_into("/proc/meminfo", scratch).is_ok() {

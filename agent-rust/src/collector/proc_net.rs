@@ -201,7 +201,7 @@ fn parse_ipv6_hex(hex: &str) -> String {
         return String::new();
     }
     let mut octets = [0u8; 16];
-    for (i, chunk) in hex.as_bytes().chunks_exact(8).enumerate() {
+    for (i, chunk) in hex.as_bytes().as_chunks::<8>().0.iter().enumerate() {
         let Ok(chunk_str) = std::str::from_utf8(chunk) else {
             return String::new();
         };

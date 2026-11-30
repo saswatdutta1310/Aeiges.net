@@ -3,8 +3,9 @@ use crate::proto::aegis::v1::control_service_client::ControlServiceClient;
 use crate::proto::aegis::v1::telemetry_service_client::TelemetryServiceClient;
 use crate::proto::aegis::v1::{
     agent_control_event, hub_control_command, AgentControlEvent, AgentHeartbeat, AgentHello,
-    ReconcileResult, TelemetryFrame,
+    TelemetryFrame,
 };
+use crate::reconciler::SharedReconciler;
 use crate::transport::uds::connect_channel;
 use crate::transport::SharedTransportState;
 use std::path::Path;
@@ -39,6 +40,7 @@ pub async fn run_transport(
     endpoint: String,
     identity: NodeIdentity,
     state: SharedTransportState,
+    reconciler: SharedReconciler,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let mut backoff = Duration::from_millis(250);
@@ -56,8 +58,13 @@ pub async fn run_transport(
 
                 let telem_fut =
                     run_telemetry_session(channel.clone(), state.clone(), shutdown_rx.clone());
-                let ctrl_fut =
-                    run_control_session(channel, &identity, state.clone(), shutdown_rx.clone());
+                let ctrl_fut = run_control_session(
+                    channel,
+                    &identity,
+                    state.clone(),
+                    reconciler.clone(),
+                    shutdown_rx.clone(),
+                );
 
                 tokio::select! {
                     res = telem_fut => {
@@ -104,11 +111,14 @@ async fn run_telemetry_session(
     channel: Channel,
     state: SharedTransportState,
     mut shutdown_rx: watch::Receiver<bool>,
-) -> Result<(), tonic::Status> {
+) -> Result<(), Box<tonic::Status>> {
     let mut client = TelemetryServiceClient::new(channel);
     let (tx, rx) = mpsc::channel::<TelemetryFrame>(16);
 
-    let response = client.stream_telemetry(ChannelStream { rx }).await?;
+    let response = client
+        .stream_telemetry(ChannelStream { rx })
+        .await
+        .map_err(Box::new)?;
     let mut inbound = response.into_inner();
 
     let state_send = state.clone();
@@ -142,7 +152,7 @@ async fn run_telemetry_session(
     loop {
         tokio::select! {
             msg = inbound.message() => {
-                match msg? {
+                match msg.map_err(Box::new)? {
                     Some(ack) => {
                         if ack.suggested_interval_ms >= 20 {
                             state
@@ -176,8 +186,9 @@ async fn run_control_session(
     channel: Channel,
     identity: &NodeIdentity,
     state: SharedTransportState,
+    reconciler: SharedReconciler,
     mut shutdown_rx: watch::Receiver<bool>,
-) -> Result<(), tonic::Status> {
+) -> Result<(), Box<tonic::Status>> {
     let mut client = ControlServiceClient::new(channel);
     let (tx, rx) = mpsc::channel::<AgentControlEvent>(16);
 
@@ -199,7 +210,10 @@ async fn run_control_session(
     };
     let _ = tx.send(hello).await;
 
-    let response = client.connect_control(ChannelStream { rx }).await?;
+    let response = client
+        .connect_control(ChannelStream { rx })
+        .await
+        .map_err(Box::new)?;
     let mut inbound = response.into_inner();
     let mut heartbeat_tick = tokio::time::interval(Duration::from_secs(5));
     heartbeat_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -207,7 +221,7 @@ async fn run_control_session(
     loop {
         tokio::select! {
             msg = inbound.message() => {
-                match msg? {
+                match msg.map_err(Box::new)? {
                     Some(cmd) => {
                         match cmd.payload {
                             Some(hub_control_command::Payload::Ping(ping)) => {
@@ -219,31 +233,23 @@ async fn run_control_session(
                                     config_hash = %desired.config_hash,
                                     routes = desired.proxy_routes.len(),
                                     sandboxes = desired.sandboxes.len(),
-                                    "received DesiredState snapshot"
+                                    "reconciling DesiredState snapshot"
                                 );
-                                if desired.telemetry_interval_ms >= 20 {
-                                    state
-                                        .interval_ms
-                                        .store(u64::from(desired.telemetry_interval_ms), Ordering::Relaxed);
+                                let result = reconciler.apply_desired_state(desired).await;
+                                if !result.success {
+                                    warn!(
+                                        generation = result.generation,
+                                        error = %result.error_message,
+                                        "DesiredState reconciliation reported partial failure"
+                                    );
                                 }
-                                state
-                                    .applied_generation
-                                    .store(desired.generation, Ordering::Relaxed);
-                                state.set_applied_config_hash(&desired.config_hash);
 
                                 let ack = AgentControlEvent {
                                     node_id: identity.node_id.clone(),
                                     hostname: identity.hostname.clone(),
                                     sent_at_ns: now_ns(),
                                     payload: Some(agent_control_event::Payload::ReconcileResult(
-                                        ReconcileResult {
-                                            generation: desired.generation,
-                                            config_hash: desired.config_hash,
-                                            success: true,
-                                            error_message: String::new(),
-                                            active_route_ids: Vec::new(),
-                                            active_sandbox_ids: Vec::new(),
-                                        },
+                                        result,
                                     )),
                                 };
                                 if tx.send(ack).await.is_err() {
@@ -251,7 +257,8 @@ async fn run_control_session(
                                 }
                             }
                             Some(hub_control_command::Payload::SandboxSignal(sig)) => {
-                                debug!(sandbox_id = %sig.sandbox_id, signal = sig.signal, "sandbox signal received");
+                                info!(sandbox_id = %sig.sandbox_id, signal = sig.signal, "applying sandbox signal");
+                                reconciler.handle_sandbox_signal(&sig);
                             }
                             None => {}
                         }

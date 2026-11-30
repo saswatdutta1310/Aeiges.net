@@ -7,10 +7,15 @@ name = "aegisd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "clap",
+ "fastrand",
+ "http-body-util",
+ "hyper",
  "hyper-util",
  "nix",
  "prost",
+ "socket2 0.5.10",
  "thiserror",
  "tikv-jemallocator",
  "tokio",

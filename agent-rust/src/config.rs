@@ -32,6 +32,18 @@ pub struct AgentConfig {
     #[arg(long, env = "AEGIS_MAX_PROCESSES", default_value_t = 64)]
     pub max_processes: usize,
 
+    /// Bounded ProxyFlowEvent ring buffer capacity.
+    #[arg(long, env = "AEGIS_FLOW_RING_CAPACITY", default_value_t = 256)]
+    pub flow_ring_capacity: usize,
+
+    /// Root cgroup v2 directory managed by aegisd for sandboxes.
+    #[arg(
+        long,
+        env = "AEGIS_CGROUP_ROOT",
+        default_value = "/sys/fs/cgroup/aegis"
+    )]
+    pub cgroup_root: String,
+
     /// Optional duration in seconds before clean self-shutdown (useful for smoke tests).
     #[arg(long, env = "AEGIS_RUN_SECS")]
     pub run_secs: Option<u64>,
