@@ -206,3 +206,56 @@ func TestCLIAllSubcommands(t *testing.T) {
 	}
 	_ = http.StatusOK
 }
+
+func TestCLIBearerTokenAuth(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const secret = "cli-secret-token"
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	brk := broker.NewBroker()
+	rec, err := reconciler.NewEngine(nil, logger)
+	if err != nil {
+		t.Fatalf("reconciler.NewEngine: %v", err)
+	}
+	defer rec.Stop()
+
+	grpcSrv := grpc.NewServer(grpcapi.ServerOptions(secret)...)
+	aegisv1.RegisterTelemetryServiceServer(grpcSrv, grpcapi.NewTelemetryServer(brk, nil, rec, logger))
+	aegisv1.RegisterControlServiceServer(grpcSrv, grpcapi.NewControlServer(rec, logger))
+	aegisv1.RegisterOperatorServiceServer(grpcSrv, grpcapi.NewOperatorServer(rec))
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer lis.Close()
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+
+	httpSrv := httptest.NewServer(httpapi.NewServerWithConfig(brk, nil, rec, logger, httpapi.ServerConfig{AuthToken: secret}).Handler())
+	defer httpSrv.Close()
+
+	_, unreg, err := rec.RegisterAgent("node-auth", "host-auth", &aegisv1.AgentHello{})
+	if err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	defer unreg()
+	brk.Publish(&aegisv1.TelemetryFrame{NodeId: "node-auth", Hostname: "host-auth", Seq: 9})
+
+	hubAddr := lis.Addr().String()
+
+	if _, err := runCLICmd(ctx, "--hub", hubAddr, "nodes", "ls"); err == nil {
+		t.Fatal("expected nodes ls without --token to fail")
+	}
+
+	out, err := runCLICmd(ctx, "--hub", hubAddr, "--token", secret, "nodes", "ls")
+	if err != nil || !strings.Contains(out, "node-auth") {
+		t.Fatalf("nodes ls with --token failed: out=%q err=%v", out, err)
+	}
+
+	out, err = runCLICmd(ctx, "--hub", hubAddr, "--http-hub", httpSrv.URL, "--token", secret, "top", "node-auth", "--count", "1")
+	if err != nil || !strings.Contains(out, "node-auth") {
+		t.Fatalf("top with --token failed: out=%q err=%v", out, err)
+	}
+}

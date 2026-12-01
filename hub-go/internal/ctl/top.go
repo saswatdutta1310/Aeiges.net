@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"time"
 
@@ -46,8 +47,16 @@ func newTopCmd(opts *Options) *cobra.Command {
 				return err
 			}
 
+			var dialOpts *websocket.DialOptions
+			if opts.Token != "" {
+				dialOpts = &websocket.DialOptions{
+					HTTPHeader: http.Header{
+						"Authorization": []string{"Bearer " + opts.Token},
+					},
+				}
+			}
 			dialCtx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
-			conn, _, err := websocket.Dial(dialCtx, wsEndpoint, nil)
+			conn, _, err := websocket.Dial(dialCtx, wsEndpoint, dialOpts)
 			cancel()
 			if err != nil {
 				return fmt.Errorf("connect telemetry stream %s: %w", wsEndpoint, err)

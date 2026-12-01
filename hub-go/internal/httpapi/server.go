@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,18 +20,29 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// ServerConfig configures optional HTTP/WS server security settings.
+type ServerConfig struct {
+	AuthToken string
+}
+
 // Server serves the HTTP REST API, WebSocket telemetry stream, Prometheus metrics, and healthz.
 type Server struct {
 	broker     *broker.Broker
 	store      *store.Store
 	reconciler *reconciler.Engine
 	logger     *slog.Logger
+	authToken  string
 	startedAt  time.Time
 	mux        *http.ServeMux
 }
 
-// NewServer constructs the HTTP/WS API server and registers all routes.
+// NewServer constructs the HTTP/WS API server with default settings.
 func NewServer(b *broker.Broker, st *store.Store, rec *reconciler.Engine, logger *slog.Logger) *Server {
+	return NewServerWithConfig(b, st, rec, logger, ServerConfig{})
+}
+
+// NewServerWithConfig constructs the HTTP/WS API server with explicit security configuration.
+func NewServerWithConfig(b *broker.Broker, st *store.Store, rec *reconciler.Engine, logger *slog.Logger, cfg ServerConfig) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -39,6 +51,7 @@ func NewServer(b *broker.Broker, st *store.Store, rec *reconciler.Engine, logger
 		store:      st,
 		reconciler: rec,
 		logger:     logger,
+		authToken:  cfg.AuthToken,
 		startedAt:  time.Now(),
 		mux:        http.NewServeMux(),
 	}
@@ -46,9 +59,9 @@ func NewServer(b *broker.Broker, st *store.Store, rec *reconciler.Engine, logger
 	return s
 }
 
-// Handler returns the root http.Handler with CORS middleware enabled.
+// Handler returns the root http.Handler with CORS and optional bearer-token auth middleware enabled.
 func (s *Server) Handler() http.Handler {
-	return withCORS(s.mux)
+	return withCORS(s.withAuth(s.mux))
 }
 
 func (s *Server) registerRoutes() {
@@ -487,6 +500,41 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (s *Server) withAuth(next http.Handler) http.Handler {
+	if s.authToken == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		isWS := path == "/ws"
+		isAPI := path == "/api/v1" || strings.HasPrefix(path, "/api/v1/")
+		if !isWS && !isAPI {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		provided := bearerTokenFromHeader(r.Header.Get("Authorization"))
+		if provided == "" && isWS {
+			provided = r.URL.Query().Get("token")
+		}
+
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(s.authToken)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func bearerTokenFromHeader(header string) string {
+	const prefix = "Bearer "
+	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+		return ""
+	}
+	return header[len(prefix):]
 }
 
 func withCORS(next http.Handler) http.Handler {

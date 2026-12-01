@@ -176,7 +176,7 @@ func newSandboxListCmd(opts *Options) *cobra.Command {
 				return fmt.Errorf("get desired state: %w", err)
 			}
 
-			liveByID := fetchLiveSandboxStatuses(ctx, opts.httpBaseURL(), nodeID)
+			liveByID := fetchLiveSandboxStatuses(ctx, opts, nodeID)
 
 			if opts.Output == "json" {
 				type combined struct {
@@ -287,7 +287,7 @@ func newSandboxStopCmd(opts *Options) *cobra.Command {
 
 			if kill {
 				sigURL := fmt.Sprintf("%s/api/v1/nodes/%s/sandboxes/%s/signal", opts.httpBaseURL(), nodeID, id)
-				if resp, sigErr := httpJSONRequest(ctx, http.MethodPost, sigURL, bytes.NewBufferString(`{"signal":"KILL"}`)); sigErr == nil {
+				if resp, sigErr := opts.httpJSONRequest(ctx, http.MethodPost, sigURL, bytes.NewBufferString(`{"signal":"KILL"}`)); sigErr == nil {
 					_ = resp.Body.Close()
 				}
 			}
@@ -355,10 +355,10 @@ func newSandboxRemoveCmd(opts *Options) *cobra.Command {
 	return cmd
 }
 
-func fetchLiveSandboxStatuses(ctx context.Context, httpBase, nodeID string) map[string]*aegisv1.SandboxStatus {
+func fetchLiveSandboxStatuses(ctx context.Context, opts *Options, nodeID string) map[string]*aegisv1.SandboxStatus {
 	out := make(map[string]*aegisv1.SandboxStatus)
-	snapURL := fmt.Sprintf("%s/api/v1/nodes/%s/snapshot", httpBase, nodeID)
-	resp, err := httpJSONRequest(ctx, http.MethodGet, snapURL, nil)
+	snapURL := fmt.Sprintf("%s/api/v1/nodes/%s/snapshot", opts.httpBaseURL(), nodeID)
+	resp, err := opts.httpJSONRequest(ctx, http.MethodGet, snapURL, nil)
 	if err != nil {
 		return out
 	}

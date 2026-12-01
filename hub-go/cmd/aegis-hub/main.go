@@ -34,6 +34,7 @@ func main() {
 		metricsTTL = flag.Duration("metrics-ttl", 24*time.Hour, "BadgerDB TTL for 1s metric rollups")
 		flowsTTL   = flag.Duration("flows-ttl", 6*time.Hour, "BadgerDB TTL for proxy flow events")
 		gcInterval = flag.Duration("gc-interval", 5*time.Minute, "BadgerDB RunValueLogGC(0.5) interval")
+		authToken  = flag.String("auth-token", envOrDefault("AEGIS_AUTH_TOKEN", ""), "optional bearer token required for HTTP/WS and gRPC")
 	)
 	flag.Parse()
 
@@ -52,6 +53,7 @@ func main() {
 		metricsTTL: *metricsTTL,
 		flowsTTL:   *flowsTTL,
 		gcInterval: *gcInterval,
+		authToken:  *authToken,
 	}); err != nil {
 		logger.Error("aegis-hub exited with error", "err", err)
 		os.Exit(1)
@@ -67,6 +69,7 @@ type config struct {
 	metricsTTL time.Duration
 	flowsTTL   time.Duration
 	gcInterval time.Duration
+	authToken  string
 }
 
 func run(ctx context.Context, logger *slog.Logger, cfg config) error {
@@ -100,7 +103,7 @@ func run(ctx context.Context, logger *slog.Logger, cfg config) error {
 	}
 	defer rec.Stop()
 
-	grpcSrv := grpc.NewServer()
+	grpcSrv := grpc.NewServer(grpcapi.ServerOptions(cfg.authToken)...)
 	aegisv1.RegisterTelemetryServiceServer(grpcSrv, grpcapi.NewTelemetryServer(brk, st, rec, logger))
 	aegisv1.RegisterControlServiceServer(grpcSrv, grpcapi.NewControlServer(rec, logger))
 	aegisv1.RegisterOperatorServiceServer(grpcSrv, grpcapi.NewOperatorServer(rec))
@@ -137,7 +140,9 @@ func run(ctx context.Context, logger *slog.Logger, cfg config) error {
 		}()
 	}
 
-	httpAPI := httpapi.NewServer(brk, st, rec, logger)
+	httpAPI := httpapi.NewServerWithConfig(brk, st, rec, logger, httpapi.ServerConfig{
+		AuthToken: cfg.authToken,
+	})
 	httpSrv := &http.Server{
 		Addr:              cfg.httpAddr,
 		Handler:           httpAPI.Handler(),

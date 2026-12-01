@@ -47,6 +47,10 @@ pub struct AgentConfig {
     /// Optional duration in seconds before clean self-shutdown (useful for smoke tests).
     #[arg(long, env = "AEGIS_RUN_SECS")]
     pub run_secs: Option<u64>,
+
+    /// Optional bearer authentication token sent on gRPC calls to aegis-hub.
+    #[arg(long, env = "AEGIS_AUTH_TOKEN")]
+    pub auth_token: Option<String>,
 }
 
 impl AgentConfig {

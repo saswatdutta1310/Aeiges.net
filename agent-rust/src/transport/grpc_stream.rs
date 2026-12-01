@@ -38,6 +38,7 @@ pub struct NodeIdentity {
 
 pub async fn run_transport(
     endpoint: String,
+    auth_token: Option<String>,
     identity: NodeIdentity,
     state: SharedTransportState,
     reconciler: SharedReconciler,
@@ -56,10 +57,15 @@ pub async fn run_transport(
                 info!(%endpoint, "connected to aegis-hub gRPC channel");
                 backoff = Duration::from_millis(250);
 
-                let telem_fut =
-                    run_telemetry_session(channel.clone(), state.clone(), shutdown_rx.clone());
+                let telem_fut = run_telemetry_session(
+                    channel.clone(),
+                    auth_token.clone(),
+                    state.clone(),
+                    shutdown_rx.clone(),
+                );
                 let ctrl_fut = run_control_session(
                     channel,
+                    auth_token.clone(),
                     &identity,
                     state.clone(),
                     reconciler.clone(),
@@ -109,6 +115,7 @@ pub async fn run_transport(
 
 async fn run_telemetry_session(
     channel: Channel,
+    auth_token: Option<String>,
     state: SharedTransportState,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<(), Box<tonic::Status>> {
@@ -145,7 +152,18 @@ async fn run_telemetry_session(
         }
     });
 
-    let response = match client.stream_telemetry(ChannelStream { rx }).await {
+    let req = match attach_auth(
+        tonic::Request::new(ChannelStream { rx }),
+        auth_token.as_deref(),
+    ) {
+        Ok(req) => req,
+        Err(status) => {
+            sender_task.abort();
+            return Err(status);
+        }
+    };
+
+    let response = match client.stream_telemetry(req).await {
         Ok(resp) => resp,
         Err(status) => {
             sender_task.abort();
@@ -189,6 +207,7 @@ async fn run_telemetry_session(
 
 async fn run_control_session(
     channel: Channel,
+    auth_token: Option<String>,
     identity: &NodeIdentity,
     state: SharedTransportState,
     reconciler: SharedReconciler,
@@ -215,10 +234,11 @@ async fn run_control_session(
     };
     let _ = tx.send(hello).await;
 
-    let response = client
-        .connect_control(ChannelStream { rx })
-        .await
-        .map_err(Box::new)?;
+    let req = attach_auth(
+        tonic::Request::new(ChannelStream { rx }),
+        auth_token.as_deref(),
+    )?;
+    let response = client.connect_control(req).await.map_err(Box::new)?;
     let mut inbound = response.into_inner();
     let mut heartbeat_tick = tokio::time::interval(Duration::from_secs(5));
     heartbeat_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -297,9 +317,56 @@ async fn run_control_session(
     Ok(())
 }
 
+fn attach_auth<T>(
+    mut req: tonic::Request<T>,
+    auth_token: Option<&str>,
+) -> Result<tonic::Request<T>, Box<tonic::Status>> {
+    if let Some(token) = auth_token.filter(|t| !t.is_empty()) {
+        let header_val = format!("Bearer {token}")
+            .parse::<tonic::metadata::MetadataValue<tonic::metadata::Ascii>>()
+            .map_err(|_| {
+                Box::new(tonic::Status::invalid_argument(
+                    "invalid auth token characters",
+                ))
+            })?;
+        req.metadata_mut().insert("authorization", header_val);
+    }
+    Ok(req)
+}
+
 fn now_ns() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::attach_auth;
+    use crate::config::AgentConfig;
+    use clap::Parser;
+
+    #[test]
+    fn attach_auth_adds_bearer_header_when_configured() {
+        let req = attach_auth(tonic::Request::new(()), Some("secret-token")).expect("valid token");
+        let val = req
+            .metadata()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok());
+        assert_eq!(val, Some("Bearer secret-token"));
+
+        let req_none = attach_auth(tonic::Request::new(()), None).expect("none token");
+        assert!(req_none.metadata().get("authorization").is_none());
+
+        let req_empty = attach_auth(tonic::Request::new(()), Some("")).expect("empty token");
+        assert!(req_empty.metadata().get("authorization").is_none());
+    }
+
+    #[test]
+    fn agent_config_parses_auth_token_flag() {
+        let cfg = AgentConfig::try_parse_from(["aegisd", "--auth-token", "tok-123"])
+            .expect("parse auth-token");
+        assert_eq!(cfg.auth_token.as_deref(), Some("tok-123"));
+    }
 }

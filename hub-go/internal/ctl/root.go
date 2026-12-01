@@ -30,6 +30,7 @@ const (
 type Options struct {
 	HubAddr  string
 	HTTPAddr string
+	Token    string
 	Output   string
 	NodeID   string
 	Out      io.Writer
@@ -41,6 +42,7 @@ func NewRootCmd() *cobra.Command {
 	opts := &Options{
 		HubAddr:  envOrDefault("AEGIS_HUB_ADDR", defaultGRPCAddr),
 		HTTPAddr: envOrDefault("AEGIS_HTTP_ADDR", defaultHTTPAddr),
+		Token:    envOrDefault("AEGIS_AUTH_TOKEN", ""),
 		Output:   "table",
 		Out:      os.Stdout,
 		Err:      os.Stderr,
@@ -67,6 +69,7 @@ func NewRootCmd() *cobra.Command {
 	pf := root.PersistentFlags()
 	pf.StringVar(&opts.HubAddr, "hub", opts.HubAddr, "aegis-hub gRPC address (host:port or unix:///path/to.sock)")
 	pf.StringVar(&opts.HTTPAddr, "http-hub", opts.HTTPAddr, "aegis-hub HTTP/WebSocket address (e.g. http://127.0.0.1:8080)")
+	pf.StringVar(&opts.Token, "token", opts.Token, "bearer auth token for aegis-hub (or AEGIS_AUTH_TOKEN)")
 	pf.StringVarP(&opts.Output, "output", "o", opts.Output, "output format: table or json")
 	pf.StringVarP(&opts.NodeID, "node", "n", "", "target agent node ID (auto-selected if single node connected)")
 
@@ -80,9 +83,29 @@ func NewRootCmd() *cobra.Command {
 	return root
 }
 
+type bearerTokenCredentials struct {
+	token string
+}
+
+func (b bearerTokenCredentials) GetRequestMetadata(_ context.Context, _ ...string) (map[string]string, error) {
+	return map[string]string{
+		"authorization": "Bearer " + b.token,
+	}, nil
+}
+
+func (b bearerTokenCredentials) RequireTransportSecurity() bool {
+	return false
+}
+
 func (o *Options) dialOperator(ctx context.Context) (aegisv1.OperatorServiceClient, *grpc.ClientConn, error) {
 	target := normalizeGRPCTarget(o.HubAddr)
-	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	dialOpts := []grpc.DialOption{
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	}
+	if o.Token != "" {
+		dialOpts = append(dialOpts, grpc.WithPerRPCCredentials(bearerTokenCredentials{token: o.Token}))
+	}
+	conn, err := grpc.NewClient(target, dialOpts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("dial hub %q: %w", target, err)
 	}
@@ -222,13 +245,16 @@ func formatAgeNs(tsNs uint64) string {
 	return d.Round(time.Millisecond).String() + " ago"
 }
 
-func httpJSONRequest(ctx context.Context, method, targetURL string, body io.Reader) (*http.Response, error) {
+func (o *Options) httpJSONRequest(ctx context.Context, method, targetURL string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, targetURL, body)
 	if err != nil {
 		return nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if o.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+o.Token)
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	return client.Do(req)

@@ -116,8 +116,10 @@ async fn async_main(cfg: AgentConfig) -> anyhow::Result<()> {
         })
         .context("failed to spawn collector thread")?;
 
+    let auth_token = cfg.auth_token.clone().filter(|t| !t.is_empty());
     let transport_task = tokio::spawn(run_transport(
         cfg.hub_endpoint.clone(),
+        auth_token,
         identity,
         state.clone(),
         reconciler.clone(),
