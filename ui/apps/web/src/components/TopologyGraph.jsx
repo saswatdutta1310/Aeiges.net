@@ -243,24 +243,31 @@ export function TopologyGraph() {
   const handleApplyChaos = async (e) => {
     e.preventDefault();
     if (!selectedRouteId) return;
-    const latP = Math.max(0, Math.min(1, Number(latencyProb) || 0));
-    const drpP = Math.max(0, Math.min(1, Number(dropProb) || 0));
-    const htpP = Math.max(0, Math.min(1, Number(httpProb) || 0));
-    const bps = Math.max(0, Number(throttleBps) || 0);
-    const anyFault = latP > 0 || drpP > 0 || htpP > 0 || bps > 0;
+    const parseNum = (raw, fallback = 0) => {
+      const trimmed = String(raw ?? "").trim();
+      return trimmed === "" ? fallback : Number(trimmed);
+    };
+    const latP = parseNum(latencyProb, 0);
+    const drpP = parseNum(dropProb, 0);
+    const htpP = parseNum(httpProb, 0);
+    const bps = parseNum(throttleBps, 0);
+    const delayVal = parseNum(latencyMs, 0);
+    const jitterVal = parseNum(jitterMs, 0);
+    const statusVal = parseNum(httpStatus, 503);
+    const anyFault = latP !== 0 || drpP !== 0 || htpP !== 0 || bps !== 0;
 
     const policy = ChaosPolicy.create({
       enabled: anyFault,
       latency:
-        latP > 0
-          ? { probability: latP, delayMs: Math.max(0, Number(latencyMs) || 0), jitterMs: Math.max(0, Number(jitterMs) || 0) }
+        latP !== 0
+          ? { probability: latP, delayMs: delayVal, jitterMs: jitterVal }
           : undefined,
-      drop: drpP > 0 ? { probability: drpP, resetConnection: resetConn } : undefined,
+      drop: drpP !== 0 ? { probability: drpP, resetConnection: resetConn } : undefined,
       httpFault:
-        htpP > 0
+        htpP !== 0
           ? {
               probability: htpP,
-              statusCode: Math.max(400, Number(httpStatus) || 503),
+              statusCode: statusVal,
               body: "aegis chaos fault injected",
               matchPathPrefix: httpPathPrefix,
               matchMethods: [],
@@ -325,10 +332,15 @@ export function TopologyGraph() {
             <label>Upstream Addr</label>
             <input value={newUpstream} onChange={(e) => setNewUpstream(e.target.value)} required />
           </div>
-          <div style={{ gridColumn: "1 / -1", display: "flex", gap: 8 }}>
+          <div style={{ gridColumn: "1 / -1", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <button type="submit" className="primary" disabled={!nodeId || busy}>
               Create Proxy Route
             </button>
+            {error && (
+              <div className="form-error-banner" role="alert">
+                {error}
+              </div>
+            )}
           </div>
         </form>
       )}
@@ -447,7 +459,11 @@ export function TopologyGraph() {
               </button>
             </div>
 
-            {error && <span style={{ color: "#FFB4B7" }}>{error}</span>}
+            {error && (
+              <div className="form-error-banner" role="alert">
+                {error}
+              </div>
+            )}
           </form>
         )}
       </div>

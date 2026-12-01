@@ -64,6 +64,7 @@ function resolveRuntimeConfig() {
 
   const storedHub = safeStorageGet("aegis.hubUrl");
   const storedWs = safeStorageGet("aegis.wsUrl");
+  const storedToken = safeStorageGet("aegis.authToken");
   const runtimeCfg = window.__AEGIS_CONFIG__ ?? {};
 
   const envDemo =
@@ -92,10 +93,16 @@ function resolveRuntimeConfig() {
     import.meta.env.VITE_AEGIS_WS_URL ??
     deriveWsFromHttp(hubUrl);
 
-  return { hubUrl, wsUrl, demo };
+  const authToken =
+    storedToken ??
+    runtimeCfg.authToken ??
+    import.meta.env.VITE_AEGIS_AUTH_TOKEN ??
+    "";
+
+  return { hubUrl, wsUrl, authToken, demo };
 }
 
-const { hubUrl, wsUrl, demo } = resolveRuntimeConfig();
+const { hubUrl, wsUrl, authToken, demo } = resolveRuntimeConfig();
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {
@@ -108,6 +115,7 @@ createRoot(rootEl).render(
       options={{
         hubUrl,
         wsUrl,
+        authToken,
         wsFormat: "protobuf",
         demo,
       }}

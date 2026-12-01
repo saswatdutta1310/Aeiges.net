@@ -67,6 +67,9 @@ export function useNodes() {
     connectionStatus: snap.connectionStatus,
     lastError: snap.lastError,
     isDemoMode: snap.isDemoMode,
+    hubUrl: snap.hubUrl,
+    authToken: snap.authToken,
+    authError: snap.authError,
   };
 }
 

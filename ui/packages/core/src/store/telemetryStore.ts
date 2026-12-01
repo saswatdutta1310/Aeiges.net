@@ -1,4 +1,4 @@
-import { ChaosTTLInfo, HubApiClient, SandboxSignalName } from "../api/hubClient.js";
+import { ChaosTTLInfo, HubApiClient, HubApiError, SandboxSignalName } from "../api/hubClient.js";
 import { TelemetryRingSet } from "../buffers/ring.js";
 import { DemoTelemetrySource, DemoTickOutput } from "../demo/simulator.js";
 import {
@@ -17,6 +17,7 @@ export interface AegisStoreOptions {
   hubUrl?: string;
   wsUrl?: string;
   wsFormat?: WsFormat;
+  authToken?: string;
   nodeFilter?: string;
   ringCapacity?: number;
   pollIntervalMs?: number;
@@ -26,6 +27,9 @@ export interface AegisStoreOptions {
 
 export interface AegisStoreSnapshot {
   isDemoMode: boolean;
+  hubUrl: string;
+  authToken: string;
+  authError: boolean;
   connectionStatus: ConnectionStatus;
   lastError: string | undefined;
   selectedNodeId: string | undefined;
@@ -47,9 +51,11 @@ export function deriveWsUrl(hubUrl: string): string {
 }
 
 export class AegisTelemetryStore {
-  readonly api: HubApiClient;
-  private readonly wsClient: AegisWsClient | null;
-  private readonly demoSource: DemoTelemetrySource | null;
+  api: HubApiClient;
+  private wsClient: AegisWsClient | null = null;
+  private demoSource: DemoTelemetrySource | null = null;
+  private readonly wsFormat: WsFormat;
+  private readonly nodeFilter?: string;
   private readonly demoTickMs: number;
   private readonly ringCapacity: number;
   private readonly pollIntervalMs: number;
@@ -61,6 +67,9 @@ export class AegisTelemetryStore {
 
   private state: AegisStoreSnapshot = {
     isDemoMode: false,
+    hubUrl: "http://127.0.0.1:8080",
+    authToken: "",
+    authError: false,
     connectionStatus: "disconnected",
     lastError: undefined,
     selectedNodeId: undefined,
@@ -74,37 +83,99 @@ export class AegisTelemetryStore {
   };
 
   constructor(opts: AegisStoreOptions = {}) {
-    const hubUrl = (opts.hubUrl ?? "http://127.0.0.1:8080").replace(/\/+$/, "");
-    const wsUrl = opts.wsUrl ?? deriveWsUrl(hubUrl);
     this.ringCapacity = opts.ringCapacity ?? 600;
     this.pollIntervalMs = opts.pollIntervalMs ?? 2000;
     this.demoTickMs = opts.demoTickMs ?? 100;
-    this.api = new HubApiClient(hubUrl);
+    this.wsFormat = opts.wsFormat ?? "protobuf";
+    this.nodeFilter = opts.nodeFilter;
     if (opts.nodeFilter) {
       this.state.selectedNodeId = opts.nodeFilter;
     }
+    const hubUrl = (opts.hubUrl ?? "http://127.0.0.1:8080").replace(/\/+$/, "");
+    const authToken = opts.authToken?.trim() ?? "";
+    this.api = new HubApiClient(hubUrl, authToken);
+    this.initTransport({
+      hubUrl,
+      wsUrl: opts.wsUrl,
+      authToken,
+      demo: Boolean(opts.demo),
+    });
+  }
 
-    if (opts.demo) {
-      this.state.isDemoMode = true;
+  private initTransport(cfg: {
+    hubUrl: string;
+    wsUrl?: string;
+    authToken: string;
+    demo: boolean;
+  }): void {
+    const hubUrl = cfg.hubUrl.replace(/\/+$/, "");
+    const wsUrl = cfg.wsUrl ?? deriveWsUrl(hubUrl);
+    this.api = new HubApiClient(hubUrl, cfg.authToken);
+    this.state = {
+      ...this.state,
+      isDemoMode: cfg.demo,
+      hubUrl,
+      authToken: cfg.authToken,
+      authError: false,
+      lastError: undefined,
+    };
+
+    if (cfg.demo) {
       this.demoSource = new DemoTelemetrySource();
       this.wsClient = null;
     } else {
       this.demoSource = null;
       this.wsClient = new AegisWsClient({
         url: wsUrl,
-        format: opts.wsFormat ?? "protobuf",
-        nodeFilter: opts.nodeFilter,
+        format: this.wsFormat,
+        nodeFilter: this.nodeFilter,
+        authToken: cfg.authToken,
         onFrame: (frame) => this.ingestFrame(frame),
         onStatusChange: (status, detail) => {
           this.state = {
             ...this.state,
             connectionStatus: status,
-            lastError: status === "connected" ? undefined : (detail ?? this.state.lastError),
+            authError: status === "connected" ? false : this.state.authError,
+            lastError:
+              status === "connected"
+                ? undefined
+                : (this.state.authError ? this.state.lastError : (detail ?? this.state.lastError)),
             version: this.state.version + 1,
           };
           this.emit();
         },
       });
+    }
+  }
+
+  reconfigure(opts: { hubUrl?: string; wsUrl?: string; authToken?: string; demo?: boolean }): void {
+    const wasStarted = this.started;
+    if (wasStarted) {
+      this.stop();
+    }
+    const hubUrl = (opts.hubUrl ?? this.state.hubUrl).replace(/\/+$/, "");
+    const authToken = (opts.authToken ?? this.state.authToken).trim();
+    const demo = opts.demo ?? this.state.isDemoMode;
+    this.state = {
+      ...this.state,
+      selectedNodeId: this.nodeFilter,
+      nodes: [],
+      framesByNode: {},
+      ringsByNode: {},
+      flowsByNode: {},
+      desiredByNode: {},
+      activeChaosTTLs: [],
+      version: this.state.version + 1,
+    };
+    this.initTransport({
+      hubUrl,
+      wsUrl: opts.wsUrl,
+      authToken,
+      demo,
+    });
+    this.emit();
+    if (wasStarted) {
+      this.start();
     }
   }
 
@@ -263,6 +334,8 @@ export class AegisTelemetryStore {
         nodes,
         selectedNodeId,
         activeChaosTTLs: activeChaos,
+        authError: false,
+        lastError: this.state.authError ? undefined : this.state.lastError,
         version: this.state.version + 1,
       };
       this.emit();
@@ -271,9 +344,11 @@ export class AegisTelemetryStore {
         await this.refreshDesiredState(selectedNodeId);
       }
     } catch (err) {
+      const isAuthErr = err instanceof HubApiError && err.status === 401;
       // REST polling errors shouldn't crash UI; keep WS telemetry flowing.
       this.state = {
         ...this.state,
+        authError: isAuthErr,
         lastError: err instanceof Error ? err.message : String(err),
         version: this.state.version + 1,
       };

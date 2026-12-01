@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import Lenis from "lenis";
-import { useChaosActions, useFlows, useNodes, useSandboxes, useTelemetry } from "@aegis/core";
+import { useAegisStore, useChaosActions, useFlows, useNodes, useSandboxes, useTelemetry } from "@aegis/core";
 import { CursorBubble } from "./components/CursorBubble";
 import { FlowStream } from "./components/FlowStream";
 import { KineticMarquee } from "./components/KineticMarquee";
@@ -36,7 +36,77 @@ export function App() {
   const [wfProgress, setWfProgress] = useState(0);
   const [travelDark, setTravelDark] = useState(false);
 
-  const { nodes, selectedNodeId, selectNode, connectionStatus, lastError, isDemoMode } = useNodes();
+  const store = useAegisStore();
+  const {
+    nodes,
+    selectedNodeId,
+    selectNode,
+    connectionStatus,
+    lastError,
+    isDemoMode,
+    hubUrl,
+    authToken,
+    authError,
+  } = useNodes();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [hubUrlInput, setHubUrlInput] = useState(hubUrl);
+  const [authTokenInput, setAuthTokenInput] = useState(authToken);
+  const [showToken, setShowToken] = useState(false);
+  const [settingsError, setSettingsError] = useState(undefined);
+
+  useEffect(() => {
+    setHubUrlInput(hubUrl);
+  }, [hubUrl]);
+
+  useEffect(() => {
+    setAuthTokenInput(authToken);
+  }, [authToken]);
+
+  const saveStorage = (key, value) => {
+    try {
+      if (value) {
+        window.localStorage.setItem(key, value);
+      } else {
+        window.localStorage.removeItem(key);
+      }
+    } catch {
+      // ignore localStorage errors in restricted browser modes
+    }
+  };
+
+  const handleSaveHubSettings = (e) => {
+    e.preventDefault();
+    const trimmedUrl = hubUrlInput.trim().replace(/\/+$/, "");
+    if (!trimmedUrl) {
+      setSettingsError("Hub URL is required (e.g. http://127.0.0.1:8080).");
+      return;
+    }
+    try {
+      new URL(trimmedUrl);
+    } catch {
+      setSettingsError("Hub URL must be a valid http:// or https:// URL.");
+      return;
+    }
+    const trimmedToken = authTokenInput.trim();
+    saveStorage("aegis.hubUrl", trimmedUrl);
+    saveStorage("aegis.wsUrl", "");
+    saveStorage("aegis.authToken", trimmedToken);
+    setSettingsError(undefined);
+    setSettingsOpen(false);
+    store.reconfigure({ hubUrl: trimmedUrl, authToken: trimmedToken, demo: false });
+  };
+
+  const handleResetHubSettings = () => {
+    saveStorage("aegis.hubUrl", "");
+    saveStorage("aegis.wsUrl", "");
+    saveStorage("aegis.authToken", "");
+    const defaultUrl = import.meta.env.VITE_AEGIS_HUB_URL || window.location.origin;
+    setHubUrlInput(defaultUrl);
+    setAuthTokenInput("");
+    setSettingsError(undefined);
+    setSettingsOpen(false);
+    store.reconfigure({ hubUrl: defaultUrl, authToken: "", demo: false });
+  };
   const { frame } = useTelemetry(selectedNodeId);
   const { desiredState, activeTTLs } = useChaosActions(selectedNodeId);
   const { routeStats } = useFlows(selectedNodeId);
@@ -317,8 +387,67 @@ export function App() {
               ))
             )}
           </select>
+          <button
+            type="button"
+            aria-expanded={settingsOpen}
+            aria-label="Hub connection and token settings"
+            className={`tab-btn ${settingsOpen || authError ? "active" : ""}`}
+            onClick={() => setSettingsOpen((v) => !v)}
+            title="Hub URL & Auth Token settings"
+          >
+            {authToken ? "Hub 🔒" : "Hub ⚙"}
+          </button>
         </div>
       </header>
+
+      {settingsOpen && (
+        <div className="hub-settings-bar" role="region" aria-label="Hub connection settings">
+          <form className="container hub-settings-form" onSubmit={handleSaveHubSettings}>
+            <div className="form-field" style={{ flex: "1 1 240px" }}>
+              <label htmlFor="hub-url-input">Hub URL</label>
+              <input
+                id="hub-url-input"
+                type="url"
+                placeholder="http://127.0.0.1:8080"
+                value={hubUrlInput}
+                onChange={(e) => setHubUrlInput(e.target.value)}
+              />
+            </div>
+            <div className="form-field" style={{ flex: "1 1 220px" }}>
+              <label htmlFor="hub-token-input">Auth Token (optional Bearer)</label>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  id="hub-token-input"
+                  type={showToken ? "text" : "password"}
+                  placeholder="AEGIS_AUTH_TOKEN"
+                  value={authTokenInput}
+                  onChange={(e) => setAuthTokenInput(e.target.value)}
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+                <button type="button" onClick={() => setShowToken((v) => !v)}>
+                  {showToken ? "Hide" : "Show"}
+                </button>
+              </div>
+            </div>
+            <div className="hub-settings-actions">
+              <button type="submit" className="primary">
+                Save &amp; Connect
+              </button>
+              <button type="button" onClick={handleResetHubSettings}>
+                Reset
+              </button>
+              <button type="button" onClick={() => setSettingsOpen(false)}>
+                Close
+              </button>
+            </div>
+            {settingsError && (
+              <div className="form-error-banner" style={{ flexBasis: "100%" }} role="alert">
+                {settingsError}
+              </div>
+            )}
+          </form>
+        </div>
+      )}
 
       {isDemoMode && (
         <div className="demo-banner" role="status" aria-live="polite">
@@ -349,11 +478,12 @@ export function App() {
         </div>
       )}
 
-      {lastError && connectionStatus !== "connected" && (
+      {(authError || (lastError && connectionStatus !== "connected")) && (
         <div className="light-section" style={{ paddingBottom: 0 }}>
           <div className="container">
             <div
               className="card"
+              role="alert"
               style={{
                 borderColor: "var(--coral)",
                 background: "var(--coral-soft)",
@@ -365,21 +495,29 @@ export function App() {
               }}
             >
               <span>
-                <strong>Stream Notice:</strong> {lastError}
+                <strong>{authError ? "Authentication Error (401):" : "Stream Notice:"}</strong>{" "}
+                {lastError}
               </span>
-              {!isDemoMode && (
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => {
-                    const u = new URL(window.location.href);
-                    u.searchParams.set("demo", "1");
-                    window.location.assign(u.toString());
-                  }}
-                >
-                  Launch Browser Demo (?demo=1)
-                </button>
-              )}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {authError && (
+                  <button type="button" className="primary" onClick={() => setSettingsOpen(true)}>
+                    Configure Auth Token
+                  </button>
+                )}
+                {!isDemoMode && (
+                  <button
+                    type="button"
+                    className={authError ? "" : "primary"}
+                    onClick={() => {
+                      const u = new URL(window.location.href);
+                      u.searchParams.set("demo", "1");
+                      window.location.assign(u.toString());
+                    }}
+                  >
+                    Launch Browser Demo (?demo=1)
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

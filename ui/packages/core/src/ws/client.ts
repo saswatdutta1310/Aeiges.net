@@ -19,6 +19,7 @@ export interface AegisWsClientOptions {
   url: string;
   format?: WsFormat;
   nodeFilter?: string;
+  authToken?: string;
   fallbackToJsonOnDecodeError?: boolean;
   initialReconnectMs?: number;
   maxReconnectMs?: number;
@@ -28,7 +29,12 @@ export interface AegisWsClientOptions {
   onStatusChange?: (status: ConnectionStatus, detail?: string) => void;
 }
 
-export function buildWsUrl(baseUrl: string, format: WsFormat, nodeFilter?: string): string {
+export function buildWsUrl(
+  baseUrl: string,
+  format: WsFormat,
+  nodeFilter?: string,
+  authToken?: string,
+): string {
   const parsed = new URL(baseUrl);
   if (format === "json") {
     parsed.searchParams.set("format", "json");
@@ -39,6 +45,12 @@ export function buildWsUrl(baseUrl: string, format: WsFormat, nodeFilter?: strin
     parsed.searchParams.set("node", nodeFilter);
   } else {
     parsed.searchParams.delete("node");
+  }
+  const trimmedToken = authToken?.trim();
+  if (trimmedToken) {
+    parsed.searchParams.set("token", trimmedToken);
+  } else {
+    parsed.searchParams.delete("token");
   }
   return parsed.toString();
 }
@@ -71,6 +83,7 @@ export class AegisWsClient {
   private readonly baseUrl: string;
   private activeFormat: WsFormat;
   private readonly nodeFilter?: string;
+  private readonly authToken?: string;
   private readonly fallbackToJson: boolean;
   private readonly initialReconnectMs: number;
   private readonly maxReconnectMs: number;
@@ -94,6 +107,7 @@ export class AegisWsClient {
     this.baseUrl = opts.url;
     this.activeFormat = opts.format ?? "protobuf";
     this.nodeFilter = opts.nodeFilter;
+    this.authToken = opts.authToken?.trim() || undefined;
     this.fallbackToJson = opts.fallbackToJsonOnDecodeError ?? true;
     this.initialReconnectMs = opts.initialReconnectMs ?? 250;
     this.maxReconnectMs = opts.maxReconnectMs ?? 15_000;
@@ -139,7 +153,7 @@ export class AegisWsClient {
     if (this.stopped) {
       return;
     }
-    const targetUrl = buildWsUrl(this.baseUrl, this.activeFormat, this.nodeFilter);
+    const targetUrl = buildWsUrl(this.baseUrl, this.activeFormat, this.nodeFilter, this.authToken);
     this.setStatus(this.attempt === 0 ? "connecting" : "reconnecting");
 
     let sock: WebSocketLike;

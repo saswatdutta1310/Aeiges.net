@@ -21,11 +21,26 @@ export interface ChaosMutationResult {
   expiresAtNs: number;
 }
 
+export class HubApiError extends Error {
+  readonly status: number;
+  readonly detail: string;
+
+  constructor(status: number, detail: string, message?: string) {
+    super(message ?? detail);
+    this.name = "HubApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
 export class HubApiClient {
   private readonly baseUrl: string;
+  private readonly authToken?: string;
 
-  constructor(baseUrl: string) {
+  constructor(baseUrl: string, authToken?: string) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    const trimmed = authToken?.trim();
+    this.authToken = trimmed ? trimmed : undefined;
   }
 
   async listNodes(): Promise<NodeSummary[]> {
@@ -143,23 +158,37 @@ export class HubApiClient {
   }
 
   private async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+    const authHeader: Record<string, string> = this.authToken
+      ? { Authorization: `Bearer ${this.authToken}` }
+      : {};
     const res = await fetch(`${this.baseUrl}${path}`, {
       ...init,
       headers: {
         "Content-Type": "application/json",
+        ...authHeader,
         ...(init?.headers ?? {}),
       },
     });
     const text = await res.text();
     if (!res.ok) {
-      let message = `${res.status} ${res.statusText}`;
+      let detail = `${res.status} ${res.statusText}`;
       try {
         const parsed = JSON.parse(text) as { error?: string };
-        if (parsed.error) message = parsed.error;
+        if (parsed.error) detail = parsed.error;
       } catch {
-        if (text) message = text;
+        if (text) detail = text;
       }
-      throw new Error(message);
+      if (res.status === 401) {
+        throw new HubApiError(
+          401,
+          detail,
+          `Unauthorized (HTTP 401): ${detail}. Check your Hub Auth Token in settings.`,
+        );
+      }
+      if (res.status === 400) {
+        throw new HubApiError(400, detail, `Invalid input (HTTP 400): ${detail}`);
+      }
+      throw new HubApiError(res.status, detail, detail);
     }
     return text ? (JSON.parse(text) as T) : ({} as T);
   }

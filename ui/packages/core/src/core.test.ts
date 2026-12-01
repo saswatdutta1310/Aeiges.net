@@ -7,6 +7,8 @@ import {
   DemoTelemetrySource,
   FaultType,
   Float64RingBuffer,
+  HubApiClient,
+  HubApiError,
   TelemetryFrame,
   TelemetryRingSet,
   buildWsUrl,
@@ -60,6 +62,14 @@ test("decodeTelemetryPayload handles binary protobuf and JSON fallback", async (
 
   assert.equal(buildWsUrl("ws://127.0.0.1:8080/ws", "json", "arch-1"), "ws://127.0.0.1:8080/ws?format=json&node=arch-1");
   assert.equal(buildWsUrl("ws://127.0.0.1:8080/ws", "protobuf"), "ws://127.0.0.1:8080/ws");
+  assert.equal(
+    buildWsUrl("ws://127.0.0.1:8080/ws", "protobuf", undefined, "secret-123"),
+    "ws://127.0.0.1:8080/ws?token=secret-123",
+  );
+  assert.equal(
+    buildWsUrl("ws://127.0.0.1:8080/ws", "json", "arch-1", "secret-123"),
+    "ws://127.0.0.1:8080/ws?format=json&node=arch-1&token=secret-123",
+  );
 });
 
 test("TelemetryRingSet and AegisTelemetryStore ingest frames into typed arrays", () => {
@@ -166,5 +176,63 @@ test("AegisTelemetryStore demo mode runs without WebSocket and auto-reverts chao
     assert.equal(afterTTL.activeChaosTTLs.length, 0);
   } finally {
     store.stop();
+  }
+});
+
+test("HubApiClient sends Bearer token and surfaces clear 401 and 400 HubApiErrors", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedAuth: string | null = null;
+
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    capturedAuth = headers.get("Authorization");
+    if (capturedAuth === "Bearer bad-token") {
+      return new Response(JSON.stringify({ error: "invalid bearer token" }), {
+        status: 401,
+        statusText: "Unauthorized",
+      });
+    }
+    if (capturedAuth === "Bearer good-token") {
+      return new Response(JSON.stringify({ error: "latency.probability (1.5) must be within [0, 1]" }), {
+        status: 400,
+        statusText: "Bad Request",
+      });
+    }
+    return new Response(JSON.stringify({ nodes: [] }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const badClient = new HubApiClient("http://127.0.0.1:8080", "bad-token");
+    await assert.rejects(
+      () => badClient.listNodes(),
+      (err: unknown) => {
+        assert.ok(err instanceof HubApiError);
+        assert.equal(err.status, 401);
+        assert.match(err.message, /401/);
+        assert.match(err.message, /invalid bearer token/);
+        return true;
+      },
+    );
+    assert.equal(capturedAuth, "Bearer bad-token");
+
+    const goodClient = new HubApiClient("http://127.0.0.1:8080", "good-token");
+    await assert.rejects(
+      () =>
+        goodClient.injectChaos(
+          "node-1",
+          "api",
+          ChaosPolicy.create({ enabled: true, latency: { probability: 1.5, delayMs: 100, jitterMs: 0 } }),
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof HubApiError);
+        assert.equal(err.status, 400);
+        assert.match(err.message, /400/);
+        assert.match(err.message, /latency\.probability/);
+        return true;
+      },
+    );
+    assert.equal(capturedAuth, "Bearer good-token");
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });

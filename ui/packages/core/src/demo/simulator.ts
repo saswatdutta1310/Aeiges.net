@@ -491,6 +491,31 @@ export class DemoTelemetrySource {
       throw new Error(`Unknown demo route: ${routeId}`);
     }
 
+    if (chaos.latency) {
+      if (!Number.isFinite(chaos.latency.probability) || chaos.latency.probability < 0 || chaos.latency.probability > 1) {
+        throw new Error("Invalid input (HTTP 400): latency.probability must be within [0, 1]");
+      }
+      if (chaos.latency.delayMs < 0 || chaos.latency.delayMs > 60_000) {
+        throw new Error("Invalid input (HTTP 400): latency.delay_ms must be between 0 and 60000 ms");
+      }
+      if (chaos.latency.jitterMs < 0 || chaos.latency.jitterMs > 60_000) {
+        throw new Error("Invalid input (HTTP 400): latency.jitter_ms must be between 0 and 60000 ms");
+      }
+    }
+    if (chaos.drop) {
+      if (!Number.isFinite(chaos.drop.probability) || chaos.drop.probability < 0 || chaos.drop.probability > 1) {
+        throw new Error("Invalid input (HTTP 400): drop.probability must be within [0, 1]");
+      }
+    }
+    if (chaos.httpFault) {
+      if (!Number.isFinite(chaos.httpFault.probability) || chaos.httpFault.probability < 0 || chaos.httpFault.probability > 1) {
+        throw new Error("Invalid input (HTTP 400): http_fault.probability must be within [0, 1]");
+      }
+      if (chaos.httpFault.statusCode < 100 || chaos.httpFault.statusCode > 599) {
+        throw new Error("Invalid input (HTTP 400): http_fault.status_code must be between 100 and 599");
+      }
+    }
+
     route.config = ProxyRouteConfig.create({
       ...route.config,
       chaos,
