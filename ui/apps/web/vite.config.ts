@@ -1,25 +1,28 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+const hubTarget = process.env.VITE_AEGIS_HUB_URL || "http://127.0.0.1:8080";
+const wsTarget = hubTarget.replace(/^http/, "ws");
+
 export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8080",
+        target: hubTarget,
         changeOrigin: true,
       },
       "/ws": {
-        target: "ws://127.0.0.1:8080",
+        target: wsTarget,
         ws: true,
       },
       "/metrics": {
-        target: "http://127.0.0.1:8080",
+        target: hubTarget,
         changeOrigin: true,
       },
       "/healthz": {
-        target: "http://127.0.0.1:8080",
+        target: hubTarget,
         changeOrigin: true,
       },
     },

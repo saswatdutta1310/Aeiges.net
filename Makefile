@@ -14,14 +14,16 @@ TS_GEN_DIR := $(UI_DIR)/packages/core/src/gen
 
 GOPATH_BIN := $(shell go env GOPATH 2>/dev/null)/bin
 TS_PROTO_PLUGIN := $(firstword $(wildcard $(UI_DIR)/node_modules/.bin/protoc-gen-ts_proto) $(shell command -v protoc-gen-ts_proto 2>/dev/null))
+PNPM_DIR := $(dir $(firstword $(shell command -v pnpm 2>/dev/null) $(wildcard $(HOME)/.hermes/tools/pnpm-*/pnpm)))
 
-export PATH := $(GOPATH_BIN):$(UI_DIR)/node_modules/.bin:$(PATH)
+export PATH := $(GOPATH_BIN):$(UI_DIR)/node_modules/.bin:$(PNPM_DIR):$(PATH)
 
 PROTOC := $(shell command -v protoc 2>/dev/null)
 BUF := $(shell command -v buf 2>/dev/null)
 
 .PHONY: help tools proto proto-check proto-go proto-rust proto-ts \
-        build build-agent build-hub build-ctl build-ui \
+        build build-agent build-hub build-ctl build-ui build-ui-deploy \
+        up up-backend up-ui docker-ui \
         test test-agent test-hub test-ui fmt clean
 
 help: ## Show available targets
@@ -85,6 +87,21 @@ build-ui: ## Build Presentation Plane monorepo (@aegis/core, web, tui)
 	cd $(UI_DIR) && pnpm -r build
 
 build: build-agent build-hub build-ctl build-ui ## Build all planes
+
+build-ui-deploy: ## Build standalone @aegis/web static bundle (optionally set VITE_AEGIS_HUB_URL)
+	cd $(UI_DIR) && pnpm --filter @aegis/core build && pnpm --filter @aegis/web build
+
+up: ## Run aegis-hub, aegisd, and web UI together in one command
+	$(ROOT_DIR)/scripts/aegis-up.sh
+
+up-backend: ## Run only backend planes (aegis-hub + aegisd) for separate UI hosting
+	$(ROOT_DIR)/scripts/aegis-up.sh --backend-only
+
+up-ui: ## Run standalone Web UI locally (set AEGIS_HUB_URL to point to remote hub)
+	$(ROOT_DIR)/scripts/aegis-up.sh --ui-only
+
+docker-ui: ## Build standalone deployable UI Docker image (aegis-web:latest)
+	docker build -t aegis-web:latest $(UI_DIR)
 
 test-agent: ## Run Rust unit/integration tests
 	cd $(AGENT_DIR) && cargo test
