@@ -26,9 +26,9 @@ import (
 
 func main() {
 	var (
-		grpcAddr   = flag.String("grpc-addr", envOrDefault("AEGIS_GRPC_ADDR", ":9090"), "gRPC TCP listen address")
+		grpcAddr   = flag.String("grpc-addr", envOrDefault("AEGIS_GRPC_ADDR", "127.0.0.1:9090"), "gRPC TCP listen address")
 		udsPath    = flag.String("uds-path", envOrDefault("AEGIS_UDS_PATH", ""), "optional gRPC Unix domain socket path")
-		httpAddr   = flag.String("http-addr", envOrDefault("AEGIS_HTTP_ADDR", ":8080"), "HTTP/WS/Prometheus listen address")
+		httpAddr   = flag.String("http-addr", envOrDefault("AEGIS_HTTP_ADDR", "127.0.0.1:8080"), "HTTP/WS/Prometheus listen address")
 		dataDir    = flag.String("data-dir", envOrDefault("AEGIS_DATA_DIR", "./data/aegis-hub"), "BadgerDB storage directory")
 		inMemory   = flag.Bool("in-memory", false, "run BadgerDB purely in memory (ephemeral)")
 		metricsTTL = flag.Duration("metrics-ttl", 24*time.Hour, "BadgerDB TTL for 1s metric rollups")
