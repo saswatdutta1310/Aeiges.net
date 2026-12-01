@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -33,8 +34,9 @@ func main() {
 		inMemory   = flag.Bool("in-memory", false, "run BadgerDB purely in memory (ephemeral)")
 		metricsTTL = flag.Duration("metrics-ttl", 24*time.Hour, "BadgerDB TTL for 1s metric rollups")
 		flowsTTL   = flag.Duration("flows-ttl", 6*time.Hour, "BadgerDB TTL for proxy flow events")
-		gcInterval = flag.Duration("gc-interval", 5*time.Minute, "BadgerDB RunValueLogGC(0.5) interval")
-		authToken  = flag.String("auth-token", envOrDefault("AEGIS_AUTH_TOKEN", ""), "optional bearer token required for HTTP/WS and gRPC")
+		gcInterval     = flag.Duration("gc-interval", 5*time.Minute, "BadgerDB RunValueLogGC(0.5) interval")
+		authToken      = flag.String("auth-token", envOrDefault("AEGIS_AUTH_TOKEN", ""), "optional bearer token required for HTTP/WS and gRPC")
+		allowedOrigins = flag.String("allowed-origins", envOrDefault("AEGIS_ALLOWED_ORIGINS", ""), "comma-separated additional allowed WebSocket origins")
 	)
 	flag.Parse()
 
@@ -45,15 +47,16 @@ func main() {
 	defer stop()
 
 	if err := run(ctx, logger, config{
-		grpcAddr:   *grpcAddr,
-		udsPath:    *udsPath,
-		httpAddr:   *httpAddr,
-		dataDir:    *dataDir,
-		inMemory:   *inMemory,
-		metricsTTL: *metricsTTL,
-		flowsTTL:   *flowsTTL,
-		gcInterval: *gcInterval,
-		authToken:  *authToken,
+		grpcAddr:       *grpcAddr,
+		udsPath:        *udsPath,
+		httpAddr:       *httpAddr,
+		dataDir:        *dataDir,
+		inMemory:       *inMemory,
+		metricsTTL:     *metricsTTL,
+		flowsTTL:       *flowsTTL,
+		gcInterval:     *gcInterval,
+		authToken:      *authToken,
+		allowedOrigins: splitCSV(*allowedOrigins),
 	}); err != nil {
 		logger.Error("aegis-hub exited with error", "err", err)
 		os.Exit(1)
@@ -61,15 +64,16 @@ func main() {
 }
 
 type config struct {
-	grpcAddr   string
-	udsPath    string
-	httpAddr   string
-	dataDir    string
-	inMemory   bool
-	metricsTTL time.Duration
-	flowsTTL   time.Duration
-	gcInterval time.Duration
-	authToken  string
+	grpcAddr       string
+	udsPath        string
+	httpAddr       string
+	dataDir        string
+	inMemory       bool
+	metricsTTL     time.Duration
+	flowsTTL       time.Duration
+	gcInterval     time.Duration
+	authToken      string
+	allowedOrigins []string
 }
 
 func run(ctx context.Context, logger *slog.Logger, cfg config) error {
@@ -141,7 +145,8 @@ func run(ctx context.Context, logger *slog.Logger, cfg config) error {
 	}
 
 	httpAPI := httpapi.NewServerWithConfig(brk, st, rec, logger, httpapi.ServerConfig{
-		AuthToken: cfg.authToken,
+		AuthToken:      cfg.authToken,
+		AllowedOrigins: cfg.allowedOrigins,
 	})
 	httpSrv := &http.Server{
 		Addr:              cfg.httpAddr,
@@ -180,6 +185,20 @@ func run(ctx context.Context, logger *slog.Logger, cfg config) error {
 	}
 
 	return nil
+}
+
+func splitCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func envOrDefault(key, fallback string) string {

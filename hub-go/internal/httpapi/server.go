@@ -22,18 +22,20 @@ import (
 
 // ServerConfig configures optional HTTP/WS server security settings.
 type ServerConfig struct {
-	AuthToken string
+	AuthToken      string
+	AllowedOrigins []string
 }
 
 // Server serves the HTTP REST API, WebSocket telemetry stream, Prometheus metrics, and healthz.
 type Server struct {
-	broker     *broker.Broker
-	store      *store.Store
-	reconciler *reconciler.Engine
-	logger     *slog.Logger
-	authToken  string
-	startedAt  time.Time
-	mux        *http.ServeMux
+	broker         *broker.Broker
+	store          *store.Store
+	reconciler     *reconciler.Engine
+	logger         *slog.Logger
+	authToken      string
+	allowedOrigins []string
+	startedAt      time.Time
+	mux            *http.ServeMux
 }
 
 // NewServer constructs the HTTP/WS API server with default settings.
@@ -47,13 +49,14 @@ func NewServerWithConfig(b *broker.Broker, st *store.Store, rec *reconciler.Engi
 		logger = slog.Default()
 	}
 	s := &Server{
-		broker:     b,
-		store:      st,
-		reconciler: rec,
-		logger:     logger,
-		authToken:  cfg.AuthToken,
-		startedAt:  time.Now(),
-		mux:        http.NewServeMux(),
+		broker:         b,
+		store:          st,
+		reconciler:     rec,
+		logger:         logger,
+		authToken:      cfg.AuthToken,
+		allowedOrigins: buildAllowedOrigins(cfg.AllowedOrigins),
+		startedAt:      time.Now(),
+		mux:            http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
