@@ -8,7 +8,7 @@ import {
 } from "@aegis/core";
 import { formatBytes, sandboxStateMeta } from "../utils";
 
-export function SandboxPanel(): React.ReactElement {
+export function SandboxPanel() {
   const store = useAegisStore();
   const { nodeId, sandboxes, sendSignal, busy, error } = useSandboxes();
   const { desiredState } = useChaosActions(nodeId);
@@ -24,10 +24,10 @@ export function SandboxPanel(): React.ReactElement {
   const [isolateUts, setIsolateUts] = useState(true);
   const [isolateIpc, setIsolateIpc] = useState(true);
   const [isolateMnt, setIsolateMnt] = useState(false);
-  const [formError, setFormError] = useState<string | undefined>();
+  const [formError, setFormError] = useState(undefined);
   const [submitting, setSubmitting] = useState(false);
 
-  const handleLaunch = async (e: React.FormEvent) => {
+  const handleLaunch = async (e) => {
     e.preventDefault();
     if (!nodeId || !sandboxId.trim() || !command.trim()) return;
     setSubmitting(true);
@@ -72,7 +72,7 @@ export function SandboxPanel(): React.ReactElement {
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (id) => {
     if (!nodeId) return;
     setSubmitting(true);
     setFormError(undefined);
@@ -89,120 +89,124 @@ export function SandboxPanel(): React.ReactElement {
   const desiredCount = desiredState?.sandboxes?.length ?? 0;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="card">
         <div className="table-toolbar">
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <strong>cgroups v2 &amp; Namespace Sandboxes ({sandboxes.length} live / {desiredCount} desired)</strong>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <strong>
+              cgroups v2 &amp; Namespace Sandboxes ({sandboxes.length} live / {desiredCount} desired)
+            </strong>
             <span className="pill ok">nix::sched::clone + cgroup2</span>
           </div>
         </div>
 
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Sandbox ID</th>
-              <th>PID</th>
-              <th>State</th>
-              <th>Memory (current / limit)</th>
-              <th>CPU Time</th>
-              <th>Cgroup Path</th>
-              <th>Controls</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sandboxes.length === 0 ? (
+        <div style={{ overflowX: "auto" }}>
+          <table className="data-table">
+            <thead>
               <tr>
-                <td colSpan={7} style={{ color: "#8fa3bf" }}>
-                  No live sandboxes reported on {nodeId ?? "selected node"}.
-                </td>
+                <th>Sandbox ID</th>
+                <th>PID</th>
+                <th>State</th>
+                <th>Memory (current / limit)</th>
+                <th>CPU Time</th>
+                <th>Cgroup Path</th>
+                <th>Controls</th>
               </tr>
-            ) : (
-              sandboxes.map((sb) => {
-                const st = sandboxStateMeta(sb.state);
-                const cur = Number(sb.memoryCurrentBytes ?? "0");
-                const lim = Number(sb.memoryLimitBytes ?? "0");
-                const pct = lim > 0 ? Math.min(100, (cur / lim) * 100) : 0;
-                const cpuMs = (Number(sb.cpuUsageUsec ?? "0") / 1000).toFixed(1);
-                return (
-                  <tr key={sb.sandboxId}>
-                    <td>
-                      <strong>{sb.sandboxId}</strong>
-                      <div style={{ color: "#8fa3bf", fontSize: 11 }}>{sb.name}</div>
-                    </td>
-                    <td>{sb.pid || "-"}</td>
-                    <td>
-                      <span className={`pill ${st.tone}`}>{st.label}</span>
-                      {sb.errorMessage && (
-                        <div style={{ color: "#fca5a5", fontSize: 11 }}>{sb.errorMessage}</div>
-                      )}
-                    </td>
-                    <td style={{ minWidth: 210 }}>
-                      <div>
-                        {formatBytes(cur)} / {lim > 0 ? formatBytes(lim) : "unlimited"}
-                      </div>
-                      {lim > 0 && (
-                        <div className="progress-track" style={{ marginTop: 4 }}>
-                          <div
-                            className="progress-fill"
-                            style={{
-                              width: `${pct}%`,
-                              background: pct > 85 ? "#ef4444" : "#22c55e",
-                            }}
-                          />
+            </thead>
+            <tbody>
+              {sandboxes.length === 0 ? (
+                <tr>
+                  <td colSpan={7} style={{ color: "var(--ink-muted)" }}>
+                    No live sandboxes reported on {nodeId ?? "selected node"}.
+                  </td>
+                </tr>
+              ) : (
+                sandboxes.map((sb) => {
+                  const st = sandboxStateMeta(sb.state);
+                  const cur = Number(sb.memoryCurrentBytes ?? "0");
+                  const lim = Number(sb.memoryLimitBytes ?? "0");
+                  const pct = lim > 0 ? Math.min(100, (cur / lim) * 100) : 0;
+                  const cpuMs = (Number(sb.cpuUsageUsec ?? "0") / 1000).toFixed(1);
+                  return (
+                    <tr key={sb.sandboxId}>
+                      <td>
+                        <strong>{sb.sandboxId}</strong>
+                        <div style={{ color: "var(--ink-muted)", fontSize: 11 }}>{sb.name}</div>
+                      </td>
+                      <td>{sb.pid || "-"}</td>
+                      <td>
+                        <span className={`pill ${st.tone}`}>{st.label}</span>
+                        {sb.errorMessage && (
+                          <div style={{ color: "#9e1c21", fontSize: 11 }}>{sb.errorMessage}</div>
+                        )}
+                      </td>
+                      <td style={{ minWidth: 210 }}>
+                        <div>
+                          {formatBytes(cur)} / {lim > 0 ? formatBytes(lim) : "unlimited"}
                         </div>
-                      )}
-                    </td>
-                    <td>{cpuMs} ms</td>
-                    <td>{sb.cgroupPath || "-"}</td>
-                    <td>
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void sendSignal(sb.sandboxId, "START")}
-                        >
-                          Start
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void sendSignal(sb.sandboxId, "STOP")}
-                        >
-                          Stop
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void sendSignal(sb.sandboxId, "RESTART")}
-                        >
-                          Restart
-                        </button>
-                        <button
-                          type="button"
-                          className="danger"
-                          disabled={busy}
-                          onClick={() => void sendSignal(sb.sandboxId, "KILL")}
-                        >
-                          Kill
-                        </button>
-                        <button
-                          type="button"
-                          className="danger"
-                          disabled={submitting}
-                          onClick={() => void handleDelete(sb.sandboxId)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-        {error && <div style={{ color: "#fca5a5", marginTop: 8 }}>Signal error: {error}</div>}
+                        {lim > 0 && (
+                          <div className="progress-track" style={{ marginTop: 4 }}>
+                            <div
+                              className="progress-fill"
+                              style={{
+                                width: `${pct}%`,
+                                background: pct > 85 ? "#E5484D" : "#68F12B",
+                              }}
+                            />
+                          </div>
+                        )}
+                      </td>
+                      <td>{cpuMs} ms</td>
+                      <td>{sb.cgroupPath || "-"}</td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void sendSignal(sb.sandboxId, "START")}
+                          >
+                            Start
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void sendSignal(sb.sandboxId, "STOP")}
+                          >
+                            Stop
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void sendSignal(sb.sandboxId, "RESTART")}
+                          >
+                            Restart
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            disabled={busy}
+                            onClick={() => void sendSignal(sb.sandboxId, "KILL")}
+                          >
+                            Kill
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            disabled={submitting}
+                            onClick={() => void handleDelete(sb.sandboxId)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+        {error && <div style={{ color: "#9e1c21", marginTop: 8 }}>Signal error: {error}</div>}
       </div>
 
       <form className="card" onSubmit={handleLaunch}>
@@ -240,7 +244,7 @@ export function SandboxPanel(): React.ReactElement {
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 16, marginTop: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 16, marginTop: 12, flexWrap: "wrap", alignItems: "center" }}>
           <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <input type="checkbox" checked={isolatePid} onChange={(e) => setIsolatePid(e.target.checked)} />
             CLONE_NEWPID
@@ -262,7 +266,7 @@ export function SandboxPanel(): React.ReactElement {
           </button>
         </div>
 
-        {formError && <div style={{ color: "#fca5a5", marginTop: 8 }}>{formError}</div>}
+        {formError && <div style={{ color: "#9e1c21", marginTop: 8 }}>{formError}</div>}
       </form>
     </div>
   );

@@ -5,25 +5,23 @@ import { DEFAULT_RING_CAPACITY, useAegisStore, useNodes } from "@aegis/core";
 
 /**
  * Imperative uPlot canvas charts fed directly from @aegis/core Float64Array ring buffers.
- * Subscribes directly to AegisTelemetryStore and updates via setData() inside
- * requestAnimationFrame so 10Hz ticks cause zero React re-renders.
+ * Updates via setData() inside requestAnimationFrame so 10Hz ticks cause zero React re-renders.
  */
-export function TelemetryCharts(): React.ReactElement {
+export function TelemetryCharts() {
   const store = useAegisStore();
   const { selectedNodeId } = useNodes();
 
-  const hostChartRef = useRef<HTMLDivElement | null>(null);
-  const agentChartRef = useRef<HTMLDivElement | null>(null);
+  const hostChartRef = useRef(null);
+  const agentChartRef = useRef(null);
 
   useEffect(() => {
     const hostEl = hostChartRef.current;
     const agentEl = agentChartRef.current;
-    if (!hostEl || !agentEl) return;
+    if (!hostEl || !agentEl) return undefined;
 
-    const widthHost = Math.max(360, hostEl.clientWidth || 520);
-    const widthAgent = Math.max(360, agentEl.clientWidth || 520);
+    const widthHost = Math.max(340, hostEl.clientWidth || 520);
+    const widthAgent = Math.max(340, agentEl.clientWidth || 520);
 
-    // Pre-allocated scratch Float64Arrays for agent RSS (MB) & scan duration (us)
     const scratchTs = new Float64Array(DEFAULT_RING_CAPACITY);
     const scratchRssMb = new Float64Array(DEFAULT_RING_CAPACITY);
     const scratchScanUs = new Float64Array(DEFAULT_RING_CAPACITY);
@@ -31,25 +29,25 @@ export function TelemetryCharts(): React.ReactElement {
     const hostPlot = new uPlot(
       {
         width: widthHost,
-        height: 220,
+        height: 224,
         cursor: { drag: { x: false, y: false } },
         scales: {
           x: { time: true },
           y: { range: [0, 100] },
         },
         axes: [
-          { stroke: "#8fa3bf", grid: { stroke: "rgba(37,49,73,0.5)" } },
+          { stroke: "#8E9C94", grid: { stroke: "rgba(142, 156, 148, 0.14)" } },
           {
-            stroke: "#8fa3bf",
-            grid: { stroke: "rgba(37,49,73,0.5)" },
+            stroke: "#8E9C94",
+            grid: { stroke: "rgba(142, 156, 148, 0.14)" },
             values: (_u, vals) => vals.map((v) => `${v.toFixed(0)}%`),
           },
         ],
         series: [
           {},
-          { label: "CPU %", stroke: "#22c55e", width: 2 },
-          { label: "Mem Used %", stroke: "#38bdf8", width: 2 },
-          { label: "PSI CPU some10", stroke: "#f59e0b", width: 1.5 },
+          { label: "CPU %", stroke: "#68F12B", width: 2.2 },
+          { label: "Mem Used %", stroke: "#F4F3EB", width: 2 },
+          { label: "PSI CPU some10", stroke: "#D9822B", width: 1.6 },
         ],
       },
       [new Float64Array(0), new Float64Array(0), new Float64Array(0), new Float64Array(0)],
@@ -59,7 +57,7 @@ export function TelemetryCharts(): React.ReactElement {
     const agentPlot = new uPlot(
       {
         width: widthAgent,
-        height: 220,
+        height: 224,
         cursor: { drag: { x: false, y: false } },
         scales: {
           x: { time: true },
@@ -67,32 +65,32 @@ export function TelemetryCharts(): React.ReactElement {
           us: { auto: true },
         },
         axes: [
-          { stroke: "#8fa3bf", grid: { stroke: "rgba(37,49,73,0.5)" } },
+          { stroke: "#8E9C94", grid: { stroke: "rgba(142, 156, 148, 0.14)" } },
           {
             scale: "rss",
-            stroke: "#c084fc",
-            grid: { stroke: "rgba(37,49,73,0.5)" },
+            stroke: "#68F12B",
+            grid: { stroke: "rgba(142, 156, 148, 0.14)" },
             values: (_u, vals) => vals.map((v) => `${v.toFixed(1)} MB`),
           },
           {
             side: 1,
             scale: "us",
-            stroke: "#38bdf8",
+            stroke: "#F4F3EB",
             grid: { show: false },
             values: (_u, vals) => vals.map((v) => `${v.toFixed(0)} µs`),
           },
         ],
         series: [
           {},
-          { label: "aegisd RSS (MB)", scale: "rss", stroke: "#c084fc", width: 2 },
-          { label: "Proc Scan (µs)", scale: "us", stroke: "#38bdf8", width: 1.5 },
+          { label: "aegisd RSS (MB)", scale: "rss", stroke: "#68F12B", width: 2.2 },
+          { label: "Proc Scan (µs)", scale: "us", stroke: "#F4F3EB", width: 1.6 },
         ],
       },
       [new Float64Array(0), new Float64Array(0), new Float64Array(0)],
       agentEl,
     );
 
-    let rafId: number | null = null;
+    let rafId = null;
     const renderSeries = () => {
       rafId = null;
       const snap = store.getSnapshot();
@@ -107,7 +105,7 @@ export function TelemetryCharts(): React.ReactElement {
       const n = rings.timestampsSec.copyTo(scratchTs);
       rings.agentRssBytes.copyTo(scratchRssMb);
       for (let i = 0; i < n; i++) {
-        scratchRssMb[i] = scratchRssMb[i]! / (1024 * 1024);
+        scratchRssMb[i] = scratchRssMb[i] / (1024 * 1024);
       }
       rings.collectionDurationUs.copyTo(scratchScanUs);
       agentPlot.setData([
@@ -126,8 +124,8 @@ export function TelemetryCharts(): React.ReactElement {
     const unsubscribe = store.subscribe(scheduleRender);
 
     const observer = new ResizeObserver(() => {
-      if (hostEl.clientWidth > 0) hostPlot.setSize({ width: hostEl.clientWidth, height: 220 });
-      if (agentEl.clientWidth > 0) agentPlot.setSize({ width: agentEl.clientWidth, height: 220 });
+      if (hostEl.clientWidth > 0) hostPlot.setSize({ width: hostEl.clientWidth, height: 224 });
+      if (agentEl.clientWidth > 0) agentPlot.setSize({ width: agentEl.clientWidth, height: 224 });
     });
     observer.observe(hostEl);
     observer.observe(agentEl);
@@ -145,15 +143,15 @@ export function TelemetryCharts(): React.ReactElement {
     <div className="charts-grid">
       <div className="card">
         <div className="chart-header">
-          <strong>Host CPU / Memory / PSI (10Hz Ring Buffer, 600 samples)</strong>
-          <span className="pill info">Zero-GC Float64Array</span>
+          <strong>Host CPU / Memory / PSI (10Hz Ring Buffer)</strong>
+          <span className="pill info">600 Samples · Float64Array</span>
         </div>
         <div ref={hostChartRef} />
       </div>
       <div className="card">
         <div className="chart-header">
-          <strong>Data-Plane Footprint (aegisd RSS &lt; 8 MB &amp; Scan Latency)</strong>
-          <span className="pill ok">uPlot Canvas</span>
+          <strong>Data-Plane Footprint (aegisd RSS &amp; Scan Latency)</strong>
+          <span className="pill ok">&lt;8 MB Target</span>
         </div>
         <div ref={agentChartRef} />
       </div>

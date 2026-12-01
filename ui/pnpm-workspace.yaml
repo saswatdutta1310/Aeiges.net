@@ -4,3 +4,5 @@ packages:
 verifyDepsBeforeRun: false
 minimumReleaseAgeExclude:
   - ts-proto@2.23.11
+allowBuilds:
+  esbuild: true

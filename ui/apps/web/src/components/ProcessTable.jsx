@@ -1,16 +1,14 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ProcessMetrics, useTelemetry } from "@aegis/core";
+import { useTelemetry } from "@aegis/core";
 import { formatBytes, processStateText } from "../utils";
 
-type SortCol = "cpu" | "rss" | "io" | "pid";
-
-export function ProcessTable(): React.ReactElement {
+export function ProcessTable() {
   const { frame } = useTelemetry();
   const [search, setSearch] = useState("");
-  const [sortCol, setSortCol] = useState<SortCol>("cpu");
+  const [sortCol, setSortCol] = useState("cpu");
   const [desc, setDesc] = useState(true);
-  const parentRef = useRef<HTMLDivElement | null>(null);
+  const parentRef = useRef(null);
 
   const rows = useMemo(() => {
     const raw = frame?.processes ?? [];
@@ -25,7 +23,7 @@ export function ProcessTable(): React.ReactElement {
         )
       : raw.slice();
 
-    filtered.sort((a: ProcessMetrics, b: ProcessMetrics) => {
+    filtered.sort((a, b) => {
       let diff = 0;
       switch (sortCol) {
         case "cpu":
@@ -43,6 +41,8 @@ export function ProcessTable(): React.ReactElement {
         case "pid":
           diff = a.pid - b.pid;
           break;
+        default:
+          break;
       }
       return desc ? -diff : diff;
     });
@@ -52,11 +52,11 @@ export function ProcessTable(): React.ReactElement {
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 30,
+    estimateSize: () => 32,
     overscan: 12,
   });
 
-  const toggleSort = (col: SortCol) => {
+  const toggleSort = (col) => {
     if (sortCol === col) {
       setDesc((d) => !d);
     } else {
@@ -69,16 +69,16 @@ export function ProcessTable(): React.ReactElement {
     <div className="card">
       <div className="table-toolbar">
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <strong>Linux Process Table ({rows.length} processes)</strong>
-          <span className="pill info">@tanstack/react-virtual 60fps</span>
+          <strong>Linux Process Table ({rows.length} active)</strong>
+          <span className="pill ok">@tanstack/react-virtual 60fps</span>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <input
             type="search"
-            placeholder="Search comm, cmdline, PID, sandbox..."
+            placeholder="Filter comm, cmdline, PID, sandbox..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            style={{ width: 260 }}
+            style={{ width: 250 }}
           />
           <button type="button" onClick={() => toggleSort("cpu")}>
             CPU {sortCol === "cpu" ? (desc ? "↓" : "↑") : ""}
@@ -95,7 +95,7 @@ export function ProcessTable(): React.ReactElement {
         </div>
       </div>
 
-      <div ref={parentRef} className="virtual-scroll">
+      <div ref={parentRef} className="virtual-scroll" data-lenis-prevent>
         <div className="proc-header">
           <span>PID</span>
           <span>PPID</span>
@@ -111,7 +111,7 @@ export function ProcessTable(): React.ReactElement {
 
         <div style={{ height: virtualizer.getTotalSize(), position: "relative", width: "100%" }}>
           {virtualizer.getVirtualItems().map((vRow) => {
-            const p = rows[vRow.index]!;
+            const p = rows[vRow.index];
             const ioTotal = Number(p.ioReadBytes ?? "0") + Number(p.ioWriteBytes ?? "0");
             return (
               <div
@@ -131,7 +131,7 @@ export function ProcessTable(): React.ReactElement {
                 <span>{p.uid}</span>
                 <span>{processStateText(p.state)}</span>
                 <span>{p.numThreads}</span>
-                <span style={{ color: p.cpuPercent > 50 ? "#fca5a5" : "#86efac" }}>
+                <span style={{ color: p.cpuPercent > 50 ? "#E5484D" : "#207A0A", fontWeight: 700 }}>
                   {p.cpuPercent.toFixed(1)}%
                 </span>
                 <span>{formatBytes(p.rssBytes)}</span>

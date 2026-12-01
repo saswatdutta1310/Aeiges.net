@@ -1,12 +1,6 @@
-import {
-  FaultType,
-  ProcessState,
-  ProxyFlowEvent,
-  ProxyProtocol,
-  SandboxLifecycleState,
-} from "@aegis/core";
+import { FaultType, ProcessState, ProxyProtocol, SandboxLifecycleState } from "@aegis/core";
 
-export function formatBytes(bytesLike: string | number | undefined): string {
+export function formatBytes(bytesLike) {
   const bytes = Number(bytesLike ?? 0);
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -19,7 +13,7 @@ export function formatBytes(bytesLike: string | number | undefined): string {
   return idx === 0 ? `${Math.round(val)} B` : `${val.toFixed(1)} ${units[idx]}`;
 }
 
-export function formatDurationNs(nsLike: string | number | undefined): string {
+export function formatDurationNs(nsLike) {
   const ns = Number(nsLike ?? 0);
   if (!Number.isFinite(ns) || ns <= 0) return "0 ms";
   if (ns < 1_000) return `${Math.round(ns)} ns`;
@@ -28,7 +22,7 @@ export function formatDurationNs(nsLike: string | number | undefined): string {
   return `${(ns / 1_000_000_000).toFixed(2)} s`;
 }
 
-export function formatUptime(secsLike: string | number | undefined): string {
+export function formatUptime(secsLike) {
   const secs = Math.max(0, Math.floor(Number(secsLike ?? 0)));
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
@@ -39,7 +33,7 @@ export function formatUptime(secsLike: string | number | undefined): string {
   return `${m}m ${s}s`;
 }
 
-export function p95LatencyNs(flows: ProxyFlowEvent[], routeId: string): number {
+export function p95LatencyNs(flows, routeId) {
   const samples = flows
     .filter((f) => f.routeId === routeId)
     .map((f) => Number(f.latencyNs ?? 0))
@@ -47,10 +41,10 @@ export function p95LatencyNs(flows: ProxyFlowEvent[], routeId: string): number {
   if (samples.length === 0) return 0;
   samples.sort((a, b) => a - b);
   const idx = Math.min(samples.length - 1, Math.floor(0.95 * (samples.length - 1)));
-  return samples[idx]!;
+  return samples[idx];
 }
 
-export function computeRouteRps(flows: ProxyFlowEvent[], routeId: string, windowSecs = 10): number {
+export function computeRouteRps(flows, routeId, windowSecs = 10) {
   const routeFlows = flows.filter((f) => f.routeId === routeId);
   if (routeFlows.length === 0) return 0;
   let newestNs = 0;
@@ -67,10 +61,7 @@ export function computeRouteRps(flows: ProxyFlowEvent[], routeId: string, window
   return count / windowSecs;
 }
 
-export function faultBadgeText(fault: FaultType, dropped: boolean, httpStatus: number): {
-  label: string;
-  tone: "ok" | "warn" | "danger" | "purple";
-} {
+export function faultBadgeText(fault, dropped, httpStatus) {
   if (dropped || fault === FaultType.FAULT_TYPE_PACKET_DROP) {
     return { label: "TCP RST / DROP", tone: "danger" };
   }
@@ -80,13 +71,13 @@ export function faultBadgeText(fault: FaultType, dropped: boolean, httpStatus: n
     case FaultType.FAULT_TYPE_HTTP_ABORT:
       return { label: `HTTP ${httpStatus || 503}`, tone: "danger" };
     case FaultType.FAULT_TYPE_BANDWIDTH_THROTTLE:
-      return { label: "THROTTLE", tone: "purple" };
+      return { label: "THROTTLE", tone: "warn" };
     default:
       return { label: "OK", tone: "ok" };
   }
 }
 
-export function protocolText(proto: ProxyProtocol): string {
+export function protocolText(proto) {
   switch (proto) {
     case ProxyProtocol.PROXY_PROTOCOL_TCP:
       return "L4 TCP";
@@ -97,7 +88,7 @@ export function protocolText(proto: ProxyProtocol): string {
   }
 }
 
-export function processStateText(state: ProcessState): string {
+export function processStateText(state) {
   switch (state) {
     case ProcessState.PROCESS_STATE_RUNNING:
       return "R";
@@ -116,7 +107,7 @@ export function processStateText(state: ProcessState): string {
   }
 }
 
-export function sandboxStateMeta(state: SandboxLifecycleState): { label: string; tone: string } {
+export function sandboxStateMeta(state) {
   switch (state) {
     case SandboxLifecycleState.SANDBOX_LIFECYCLE_RUNNING:
       return { label: "RUNNING", tone: "ok" };

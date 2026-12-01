@@ -1,13 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import {
-  Background,
-  Controls,
-  Edge,
-  MarkerType,
-  MiniMap,
-  Node,
-  ReactFlow,
-} from "@xyflow/react";
+import { Background, Controls, MarkerType, MiniMap, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
   ChaosPolicy,
@@ -33,17 +25,16 @@ const TTL_PRESETS = [
   { label: "Permanent", ms: 0 },
 ];
 
-export function TopologyGraph(): React.ReactElement {
+export function TopologyGraph() {
   const { nodeId, frame } = useTelemetry();
   const { flows, routeStats } = useFlows(nodeId);
   const { sandboxes } = useSandboxes(nodeId);
   const { desiredState, activeTTLs, injectChaos, clearChaos, upsertRoute, deleteRoute, busy, error } =
     useChaosActions(nodeId);
 
-  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  const [selectedRouteId, setSelectedRouteId] = useState(null);
   const [showNewRoute, setShowNewRoute] = useState(false);
 
-  // Chaos form fields synced when selectedRouteId changes
   const [latencyMs, setLatencyMs] = useState("250");
   const [jitterMs, setJitterMs] = useState("40");
   const [latencyProb, setLatencyProb] = useState("1.0");
@@ -55,14 +46,13 @@ export function TopologyGraph(): React.ReactElement {
   const [throttleBps, setThrottleBps] = useState("0");
   const [ttlMs, setTtlMs] = useState(30_000);
 
-  // New route form
   const [newRouteId, setNewRouteId] = useState("edge-http");
   const [newListen, setNewListen] = useState("127.0.0.1:8088");
   const [newUpstream, setNewUpstream] = useState("127.0.0.1:9000");
-  const [newProto, setNewProto] = useState<ProxyProtocol>(ProxyProtocol.PROXY_PROTOCOL_HTTP);
+  const [newProto, setNewProto] = useState(ProxyProtocol.PROXY_PROTOCOL_HTTP);
 
   const routes = useMemo(() => {
-    const map = new Map<string, ProxyRouteConfig>();
+    const map = new Map();
     for (const r of desiredState?.proxyRoutes ?? []) {
       map.set(r.routeId, r);
     }
@@ -99,12 +89,12 @@ export function TopologyGraph(): React.ReactElement {
     setThrottleBps(String(c?.throttle?.bytesPerSec ?? "0"));
   }, [selectedRoute]);
 
-  const statsByRoute = new Map(routeStats.map((s) => [s.routeId, s]));
-  const ttlByRoute = new Map(activeTTLs.map((t) => [t.route_id, t]));
+  const statsByRoute = useMemo(() => new Map(routeStats.map((s) => [s.routeId, s])), [routeStats]);
+  const ttlByRoute = useMemo(() => new Map(activeTTLs.map((t) => [t.route_id, t])), [activeTTLs]);
 
   const { nodes, edges } = useMemo(() => {
-    const outNodes: Node[] = [];
-    const outEdges: Edge[] = [];
+    const outNodes = [];
+    const outEdges = [];
 
     const agentLabel = nodeId
       ? `aegisd (${frame?.hostname || nodeId})\nRSS: ${formatBytes(frame?.agentHealth?.rssBytes)}`
@@ -112,30 +102,32 @@ export function TopologyGraph(): React.ReactElement {
 
     outNodes.push({
       id: "agent-hub",
-      position: { x: 40, y: 200 },
+      position: { x: 40, y: 190 },
       data: { label: agentLabel },
       style: {
-        background: "#121826",
-        color: "#e6edf7",
-        border: "2px solid #38bdf8",
-        borderRadius: 10,
-        padding: 10,
+        background: "#161F1C",
+        color: "#F4F3EB",
+        border: "2px solid #68F12B",
+        borderRadius: 12,
+        padding: 12,
+        fontFamily: "var(--font-mono)",
         fontSize: 12,
         fontWeight: 600,
         whiteSpace: "pre-line",
-        width: 190,
+        width: 200,
+        boxShadow: "4px 4px 0 rgba(104, 241, 43, 0.28)",
       },
     });
 
     routes.forEach((r, idx) => {
-      const y = 50 + idx * 140;
+      const y = 45 + idx * 142;
       const rs = statsByRoute.get(r.routeId);
       const ttl = ttlByRoute.get(r.routeId);
       const rps = computeRouteRps(flows, r.routeId);
       const p95 = p95LatencyNs(flows, r.routeId);
       const chaosOn = Boolean(r.chaos?.enabled);
 
-      const faultBadges: string[] = [];
+      const faultBadges = [];
       if (chaosOn && r.chaos?.latency && r.chaos.latency.probability > 0) {
         faultBadges.push(`LAT +${r.chaos.latency.delayMs}ms`);
       }
@@ -154,40 +146,42 @@ export function TopologyGraph(): React.ReactElement {
 
       outNodes.push({
         id: proxyNodeId,
-        position: { x: 320, y },
+        position: { x: 330, y },
         data: {
           label: `${r.routeId} [${protocolText(r.protocol)}]\n${r.listenAddr}\n${
             faultBadges.length > 0 ? `FAULT: ${faultBadges.join(" | ")}` : "HEALTHY"
           }${ttl ? ` (${(ttl.remaining_ms / 1000).toFixed(0)}s)` : ""}`,
         },
         style: {
-          background: chaosOn ? "#2a161b" : "#152033",
-          color: "#e6edf7",
-          border: `2px solid ${chaosOn ? "#ef4444" : "#22c55e"}`,
-          borderRadius: 10,
-          padding: 10,
+          background: chaosOn ? "#2B1416" : "#161F1C",
+          color: "#F4F3EB",
+          border: `2px solid ${chaosOn ? "#E5484D" : "#68F12B"}`,
+          borderRadius: 12,
+          padding: 12,
+          fontFamily: "var(--font-mono)",
           fontSize: 11,
           whiteSpace: "pre-line",
-          width: 220,
+          width: 232,
           cursor: "pointer",
         },
       });
 
       outNodes.push({
         id: upstreamNodeId,
-        position: { x: 640, y },
+        position: { x: 660, y },
         data: {
           label: `Upstream\n${r.upstreamAddr}\nReqs: ${rs?.totalRequests ?? "0"} | Drops: ${rs?.droppedConnections ?? "0"}`,
         },
         style: {
-          background: "#121826",
-          color: "#cbd5e1",
-          border: "1px solid #475569",
-          borderRadius: 10,
-          padding: 10,
+          background: "#121917",
+          color: "#C4CFC8",
+          border: "1.5px solid #35453F",
+          borderRadius: 12,
+          padding: 12,
+          fontFamily: "var(--font-mono)",
           fontSize: 11,
           whiteSpace: "pre-line",
-          width: 190,
+          width: 196,
         },
       });
 
@@ -196,8 +190,8 @@ export function TopologyGraph(): React.ReactElement {
         source: "agent-hub",
         target: proxyNodeId,
         animated: true,
-        style: { stroke: "#38bdf8", strokeWidth: 2 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: "#38bdf8" },
+        style: { stroke: "#68F12B", strokeWidth: 2 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: "#68F12B" },
       });
 
       outEdges.push({
@@ -206,16 +200,16 @@ export function TopologyGraph(): React.ReactElement {
         target: upstreamNodeId,
         animated: true,
         label: `${rps.toFixed(1)} rps | p95 ${p95 > 0 ? formatDurationNs(p95) : "-"}`,
-        labelStyle: { fill: chaosOn ? "#fecaca" : "#e6edf7", fontSize: 11, fontWeight: 600 },
-        labelBgStyle: { fill: chaosOn ? "#7f1d1d" : "#1e293b", fillOpacity: 0.9 },
-        style: { stroke: chaosOn ? "#ef4444" : "#22c55e", strokeWidth: 2.5 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: chaosOn ? "#ef4444" : "#22c55e" },
+        labelStyle: { fill: chaosOn ? "#FFB4B7" : "#F4F3EB", fontSize: 11, fontWeight: 600 },
+        labelBgStyle: { fill: chaosOn ? "#6E1A1E" : "#161F1C", fillOpacity: 0.92 },
+        style: { stroke: chaosOn ? "#E5484D" : "#68F12B", strokeWidth: 2.4 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: chaosOn ? "#E5484D" : "#68F12B" },
         data: { routeId: r.routeId },
       });
     });
 
     sandboxes.forEach((sb, idx) => {
-      const y = 320 + idx * 110;
+      const y = 320 + idx * 108;
       const sbNodeId = `sb-${sb.sandboxId}`;
       outNodes.push({
         id: sbNodeId,
@@ -224,28 +218,29 @@ export function TopologyGraph(): React.ReactElement {
           label: `Sandbox: ${sb.sandboxId}\nPID ${sb.pid || "-"} | ${formatBytes(sb.memoryCurrentBytes)}`,
         },
         style: {
-          background: "#13221d",
-          color: "#dcfce7",
-          border: "1px solid #22c55e",
-          borderRadius: 10,
-          padding: 8,
+          background: "#14241A",
+          color: "#D4FCD0",
+          border: "1.5px solid #68F12B",
+          borderRadius: 12,
+          padding: 10,
+          fontFamily: "var(--font-mono)",
           fontSize: 11,
           whiteSpace: "pre-line",
-          width: 190,
+          width: 200,
         },
       });
       outEdges.push({
         id: `e-sb-${sb.sandboxId}`,
         source: "agent-hub",
         target: sbNodeId,
-        style: { stroke: "#22c55e", strokeDasharray: "4 4" },
+        style: { stroke: "#68F12B", strokeDasharray: "5 4" },
       });
     });
 
     return { nodes: outNodes, edges: outEdges };
   }, [nodeId, frame, routes, flows, sandboxes, statsByRoute, ttlByRoute]);
 
-  const handleApplyChaos = async (e: React.FormEvent) => {
+  const handleApplyChaos = async (e) => {
     e.preventDefault();
     if (!selectedRouteId) return;
     const latP = Math.max(0, Math.min(1, Number(latencyProb) || 0));
@@ -276,7 +271,7 @@ export function TopologyGraph(): React.ReactElement {
     await injectChaos(selectedRouteId, policy, ttlMs);
   };
 
-  const handleCreateRoute = async (e: React.FormEvent) => {
+  const handleCreateRoute = async (e) => {
     e.preventDefault();
     if (!newRouteId.trim()) return;
     await upsertRoute(
@@ -295,14 +290,14 @@ export function TopologyGraph(): React.ReactElement {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className="table-toolbar" style={{ marginBottom: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <strong>Service &amp; Chaos Proxy Topology</strong>
           <span className="pill info">Click any route node or edge to inject L4/L7 chaos</span>
         </div>
         <button type="button" className="primary" onClick={() => setShowNewRoute((v) => !v)}>
-          {showNewRoute ? "Close New Route" : "+ Add Proxy Route"}
+          {showNewRoute ? "Close Route Form" : "+ Add Proxy Route"}
         </button>
       </div>
 
@@ -316,7 +311,7 @@ export function TopologyGraph(): React.ReactElement {
             <label>Protocol</label>
             <select
               value={newProto}
-              onChange={(e) => setNewProto(Number(e.target.value) as ProxyProtocol)}
+              onChange={(e) => setNewProto(Number(e.target.value))}
             >
               <option value={ProxyProtocol.PROXY_PROTOCOL_HTTP}>L7 HTTP</option>
               <option value={ProxyProtocol.PROXY_PROTOCOL_TCP}>L4 TCP</option>
@@ -338,7 +333,7 @@ export function TopologyGraph(): React.ReactElement {
         </form>
       )}
 
-      <div className="topology-wrap">
+      <div className="topology-wrap" data-lenis-prevent>
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -349,19 +344,21 @@ export function TopologyGraph(): React.ReactElement {
             }
           }}
           onEdgeClick={(_ev, edge) => {
-            const rid = (edge.data as { routeId?: string } | undefined)?.routeId;
+            const rid = edge.data?.routeId;
             if (rid) setSelectedRouteId(rid);
           }}
         >
-          <Background color="#1e293b" gap={20} />
+          <Background color="#23302B" gap={22} />
           <Controls />
-          <MiniMap nodeColor="#38bdf8" maskColor="rgba(11,15,23,0.75)" />
+          <MiniMap nodeColor="#68F12B" maskColor="rgba(15,21,19,0.78)" />
         </ReactFlow>
 
         {selectedRouteId && (
-          <form className="chaos-drawer" onSubmit={handleApplyChaos}>
+          <form className="chaos-drawer" onSubmit={handleApplyChaos} data-lenis-prevent>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong>Chaos Fault Drawer: {selectedRouteId}</strong>
+              <strong style={{ fontFamily: "var(--font-display)", fontSize: 16 }}>
+                CHAOS DRAWER // {selectedRouteId}
+              </strong>
               <button type="button" onClick={() => setSelectedRouteId(null)}>
                 ✕
               </button>
@@ -450,7 +447,7 @@ export function TopologyGraph(): React.ReactElement {
               </button>
             </div>
 
-            {error && <span style={{ color: "#fca5a5" }}>{error}</span>}
+            {error && <span style={{ color: "#FFB4B7" }}>{error}</span>}
           </form>
         )}
       </div>

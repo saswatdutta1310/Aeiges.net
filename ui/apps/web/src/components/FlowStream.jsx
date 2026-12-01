@@ -2,10 +2,10 @@ import React, { useMemo, useState } from "react";
 import { FaultType, useFlows } from "@aegis/core";
 import { faultBadgeText, formatBytes, formatDurationNs, protocolText } from "../utils";
 
-export function FlowStream(): React.ReactElement {
+export function FlowStream() {
   const { flows, routeStats } = useFlows();
   const [search, setSearch] = useState("");
-  const [faultFilter, setFaultFilter] = useState<"all" | "faults" | "dropped">("all");
+  const [faultFilter, setFaultFilter] = useState("all");
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -29,67 +29,66 @@ export function FlowStream(): React.ReactElement {
   }, [flows, search, faultFilter]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="card">
         <div className="table-toolbar">
           <strong>Proxy Route Counters ({routeStats.length})</strong>
         </div>
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Route</th>
-              <th>Protocol</th>
-              <th>Listen → Upstream</th>
-              <th>Active Conns</th>
-              <th>Total Reqs</th>
-              <th>Faults</th>
-              <th>Dropped</th>
-              <th>Bytes In / Out</th>
-            </tr>
-          </thead>
-          <tbody>
-            {routeStats.length === 0 ? (
+        <div style={{ overflowX: "auto" }}>
+          <table className="data-table">
+            <thead>
               <tr>
-                <td colSpan={8} style={{ color: "#8fa3bf" }}>
-                  No active proxy routes reported.
-                </td>
+                <th>Route</th>
+                <th>Protocol</th>
+                <th>Listen → Upstream</th>
+                <th>Active Conns</th>
+                <th>Total Reqs</th>
+                <th>Faults</th>
+                <th>Dropped</th>
+                <th>Bytes In / Out</th>
               </tr>
-            ) : (
-              routeStats.map((rs) => (
-                <tr key={rs.routeId}>
-                  <td>{rs.routeId}</td>
-                  <td>{protocolText(rs.protocol)}</td>
-                  <td>
-                    {rs.listenAddr} → {rs.upstreamAddr}
-                  </td>
-                  <td>{rs.activeConnections}</td>
-                  <td>{rs.totalRequests}</td>
-                  <td>{rs.faultsInjected}</td>
-                  <td>{rs.droppedConnections}</td>
-                  <td>
-                    {formatBytes(rs.totalBytesIn)} / {formatBytes(rs.totalBytesOut)}
+            </thead>
+            <tbody>
+              {routeStats.length === 0 ? (
+                <tr>
+                  <td colSpan={8} style={{ color: "var(--ink-muted)" }}>
+                    No active proxy routes reported.
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                routeStats.map((rs) => (
+                  <tr key={rs.routeId}>
+                    <td>{rs.routeId}</td>
+                    <td>{protocolText(rs.protocol)}</td>
+                    <td>
+                      {rs.listenAddr} → {rs.upstreamAddr}
+                    </td>
+                    <td>{rs.activeConnections}</td>
+                    <td>{rs.totalRequests}</td>
+                    <td>{rs.faultsInjected}</td>
+                    <td>{rs.droppedConnections}</td>
+                    <td>
+                      {formatBytes(rs.totalBytesIn)} / {formatBytes(rs.totalBytesOut)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div className="card">
         <div className="table-toolbar">
           <strong>Live L4/L7 Proxy Flows ({filtered.length})</strong>
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <input
               type="search"
               placeholder="Filter route, path, status, IP..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <select
-              value={faultFilter}
-              onChange={(e) => setFaultFilter(e.target.value as "all" | "faults" | "dropped")}
-            >
+            <select value={faultFilter} onChange={(e) => setFaultFilter(e.target.value)}>
               <option value="all">All Flows</option>
               <option value="faults">Faults Only</option>
               <option value="dropped">Dropped Only</option>
@@ -97,7 +96,7 @@ export function FlowStream(): React.ReactElement {
           </div>
         </div>
 
-        <div style={{ maxHeight: 420, overflow: "auto" }}>
+        <div style={{ maxHeight: 420, overflow: "auto" }} data-lenis-prevent>
           <table className="data-table">
             <thead>
               <tr>
@@ -114,7 +113,7 @@ export function FlowStream(): React.ReactElement {
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ color: "#8fa3bf" }}>
+                  <td colSpan={8} style={{ color: "var(--ink-muted)" }}>
                     No matching proxy flows yet.
                   </td>
                 </tr>
@@ -138,7 +137,7 @@ export function FlowStream(): React.ReactElement {
                       <td>
                         {formatBytes(f.bytesIn)} / {formatBytes(f.bytesOut)}
                       </td>
-                      <td style={{ color: "#fca5a5" }}>{f.errorMessage || "-"}</td>
+                      <td style={{ color: "#9e1c21" }}>{f.errorMessage || "-"}</td>
                     </tr>
                   );
                 })

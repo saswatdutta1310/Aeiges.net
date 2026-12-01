@@ -27,11 +27,14 @@ export default defineConfig({
   build: {
     outDir: "dist",
     sourcemap: true,
+    chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
         manualChunks: {
           "flow-vendor": ["@xyflow/react"],
           "viz-vendor": ["uplot", "@tanstack/react-virtual"],
+          "three-vendor": ["three"],
+          "motion-vendor": ["gsap", "lenis"],
         },
       },
     },
