@@ -825,27 +825,888 @@ button:disabled {
   transition: width 0.25s var(--ease-editorial);
 }
 
-.editorial-footer {
-  background: var(--obsidian);
-  color: var(--ink-light);
-  padding: 28px 24px 36px;
-  border-top: 2px solid var(--lime);
+/* ============================================================================
+   Chande Bootcamp 2026 Signature Motion, Grid & Visual Elements
+   ============================================================================ */
+
+.cursor-bubble {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--lime);
+  mix-blend-mode: exclusion;
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 0.2s ease;
 }
 
-.footer-grid {
+/* 1. 4-Column Loading Curtain (morphs up into sticky topbar) */
+.cl-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: var(--cream);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  pointer-events: all;
+  transition: transform 0.62s cubic-bezier(0.76, 0, 0.24, 1), opacity 0.45s ease;
+}
+
+.cl-curtain--step1 {
+  transform: translate3d(0, 0, 0);
+}
+
+.cl-curtain--step2 {
+  background: var(--obsidian);
+  color: var(--lime);
+}
+
+.cl-curtain--lift {
+  transform: translate3d(0, -102%, 0);
+  pointer-events: none;
+}
+
+.cl-bar {
+  display: grid;
+  grid-template-columns: 25.677% 24.323% 24.375% 25.625%;
+  height: 76px;
+  border-bottom: 1.5px solid var(--border-ink-strong);
+  background: var(--cream);
+  color: var(--ink);
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+.cl-curtain--step2 .cl-bar {
+  background: var(--obsidian);
+  color: var(--lime);
+  border-bottom-color: var(--lime);
+}
+
+.cl-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  border-right: 1px solid var(--border-ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cl-cell:last-child {
+  border-right: none;
+}
+
+.cl-cell--brand {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.cl-cell--track {
+  position: relative;
+  overflow: hidden;
+  justify-content: center;
+}
+
+.cl-track-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--lime);
+  transition: width 0.28s var(--ease-editorial);
+}
+
+.cl-cell--track span {
+  position: relative;
+  z-index: 2;
+  color: var(--ink);
+  mix-blend-mode: normal;
+  background: rgba(244, 243, 235, 0.86);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ink);
+}
+
+/* 2. Chande 4-Column Fixed Architectural Header */
+.hdr-4col {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  display: grid;
+  grid-template-columns: 25.677% 24.323% 24.375% 25.625%;
+  min-height: 76px;
+  background: rgba(244, 243, 235, 0.92);
+  backdrop-filter: blur(16px);
+  border-bottom: 1.5px solid var(--border-ink-strong);
+}
+
+.hdr-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-right: 1px solid var(--border-ink);
+  min-width: 0;
+}
+
+.hdr-cell:last-child {
+  border-right: none;
+  justify-content: space-between;
+}
+
+.hdr-cell--stream {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 6px;
+}
+
+.hdr-stream-top {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
-  gap: 24px;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.hdr-track {
+  width: 100%;
+  height: 7px;
+  background: var(--cream-warm);
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.hdr-track-fill {
+  height: 100%;
+  background: var(--lime);
+  transition: width 0.25s var(--ease-editorial);
+}
+
+.hdr-nav-cell {
+  justify-content: center;
   flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* 3. Chande Stepped 4-Column Waterfall Hero + Panel */
+.hero-waterfall {
+  position: relative;
+  background: linear-gradient(180deg, rgba(104, 241, 43, 0.22) 0%, rgba(244, 243, 235, 0.96) 58%, var(--cream) 100%);
+  padding: 28px 24px 56px;
+  border-bottom: 1.5px solid var(--border-ink-strong);
+  overflow: hidden;
+}
+
+.hero-wf-layout {
+  display: grid;
+  grid-template-columns: 1.24fr 0.96fr;
+  gap: 32px;
+  align-items: start;
+}
+
+.wf-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+  padding-bottom: 64px;
+}
+
+.wf-card {
+  position: relative;
+  border: 1.5px solid var(--ink);
+  border-radius: 18px;
+  background: var(--obsidian);
+  color: var(--ink-light);
+  min-height: 290px;
+  padding: 16px 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-shadow: 4px 4px 0 rgba(17, 21, 19, 0.16);
+  transition: transform 0.35s var(--ease-editorial), border-color 0.3s ease, box-shadow 0.3s ease;
+  cursor: pointer;
+}
+
+.wf-card--step0 {
+  margin-top: 0;
+}
+
+.wf-card--step1 {
+  margin-top: 26px;
+}
+
+.wf-card--step2 {
+  margin-top: 52px;
+}
+
+.wf-card--step3 {
+  margin-top: 78px;
+}
+
+.wf-card.is-active {
+  border-color: var(--lime);
+  box-shadow: 5px 5px 0 var(--lime);
+  transform: translateY(-4px);
+}
+
+.wf-card__bg {
+  position: absolute;
+  inset: 0;
+  opacity: 0.42;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.wf-card__content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.wf-card__progress {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.wf-card__progress-bar {
+  height: 100%;
+  background: var(--lime);
+  transition: width 0.25s linear;
+}
+
+.wf-card__idx {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--lime);
+  text-transform: uppercase;
+}
+
+.wf-card__metric {
+  font-family: var(--font-display);
+  font-size: clamp(1.6rem, 2.2vw, 2.25rem);
+  font-weight: 800;
+  line-height: 0.96;
+  color: var(--cream);
+  font-variant-numeric: tabular-nums;
+  margin: 6px 0;
+}
+
+.wf-card__title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-light);
+}
+
+.wf-card__sub {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-light-muted);
+  background: rgba(15, 21, 19, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.wf-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-top: 8px;
+}
+
+.wf-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.hero-copyright {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: var(--paper);
+}
+
+.hero-scroll-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+}
+
+.hero-scroll-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.hero-scroll-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--obsidian);
+  animation: dot-bounce 1.4s infinite ease-in-out;
+}
+
+.hero-scroll-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+  background: var(--lime-deep);
+}
+
+.hero-scroll-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+  background: var(--lime);
+}
+
+@keyframes dot-bounce {
+  0%, 80%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+/* 4. Chande Signature 7-Dot Pixel Arrow Button */
+.chande-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px 8px 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.24s var(--ease-editorial), box-shadow 0.24s var(--ease-editorial);
+}
+
+.chande-cta--lime {
+  background: var(--lime);
+  color: var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
+.chande-cta--dark {
+  background: var(--obsidian);
+  color: var(--lime);
+  border-color: var(--lime);
+  box-shadow: 3px 3px 0 var(--lime);
+}
+
+.chande-cta--cream {
+  background: var(--cream);
+  color: var(--ink);
+  box-shadow: 3px 3px 0 var(--lime);
+}
+
+.chande-cta:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.chande-cta__icon {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--obsidian);
+  color: var(--lime);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.chande-cta--dark .chande-cta__icon {
+  background: var(--lime);
+  color: var(--obsidian);
+}
+
+.chande-cta__arr {
+  position: absolute;
+  transition: transform 0.36s cubic-bezier(0.76, 0, 0.24, 1);
+}
+
+.chande-cta__arr--out {
+  transform: translate(0, 0);
+}
+
+.chande-cta__arr--in {
+  transform: translate(-22px, 22px);
+}
+
+.chande-cta:hover .chande-cta__arr--out {
+  transform: translate(22px, -22px);
+}
+
+.chande-cta:hover .chande-cta__arr--in {
+  transform: translate(0, 0);
+}
+
+.chande-cta__label {
+  position: relative;
+  display: inline-block;
+  height: 1.25em;
+  overflow: hidden;
+  line-height: 1.25em;
+}
+
+.chande-cta__text {
+  display: block;
+  font-style: normal;
+  transition: transform 0.36s cubic-bezier(0.76, 0, 0.24, 1);
+}
+
+.chande-cta__text--clone {
+  position: absolute;
+  left: 0;
+  top: 100%;
+}
+
+.chande-cta:hover .chande-cta__text {
+  transform: translateY(-100%);
+}
+
+/* 5. Scroll-Triggered .travel Dark-on-Row Morph & Tracking Eyes */
+.travel {
+  background: var(--cream);
+  color: var(--ink);
+  transition: background-color 0.6s ease, color 0.6s ease;
+}
+
+.travel.is-dark {
+  background: var(--obsidian);
+  color: var(--ink-light);
+}
+
+.intro-band {
+  padding: 56px 24px 44px;
+  border-bottom: 1px solid rgba(104, 241, 43, 0.2);
+}
+
+.intro-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 0.65fr;
+  gap: 32px;
+  align-items: center;
+}
+
+.intro-statement {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: clamp(2rem, 4.1vw, 3.8rem);
+  line-height: 0.96;
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.intro-statement .lime-em {
+  color: #207A0A;
+  transition: color 0.5s ease;
+}
+
+.travel.is-dark .intro-statement .lime-em {
+  color: var(--lime);
+}
+
+.intro-sub {
+  margin-top: 16px;
+  font-size: 15px;
+  max-width: 62ch;
+  opacity: 0.84;
+}
+
+.tracking-eyes-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 14px;
+}
+
+.tracking-eyes {
+  display: inline-flex;
+  gap: 14px;
+  padding: 16px 22px;
+  border-radius: 999px;
+  background: #161F1C;
+  border: 2px solid var(--lime);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+}
+
+.eye-socket {
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  background: var(--cream);
+  border: 2px solid var(--obsidian);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.eye-pupil {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  transition: background-color 0.25s ease;
+  will-change: transform;
+}
+
+.eye-core {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: var(--obsidian);
+}
+
+/* 6. PillRunner Kinetic Capsule Track */
+.pillrun {
+  overflow: hidden;
+  padding: 14px 0;
+  border-top: 1px solid rgba(104, 241, 43, 0.18);
+  border-bottom: 1px solid rgba(104, 241, 43, 0.18);
+}
+
+.pillrun--lime {
+  background: var(--lime);
+}
+
+.pillrun--dark {
+  background: #0A0F0D;
+}
+
+.pillrun__track {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  width: max-content;
+  animation: pill-scroll 24s linear infinite;
+}
+
+.pillrun--dark .pillrun__track {
+  animation-direction: reverse;
+  animation-duration: 30s;
+}
+
+.pillrun__track i {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--obsidian);
+}
+
+.pillrun__track i.is-wide {
+  width: 56px;
+}
+
+.pillrun--dark .pillrun__track i {
+  background: var(--lime);
+  opacity: 0.78;
+}
+
+@keyframes pill-scroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+/* 7. Three Precision Plane Circles */
+.planes-band {
+  padding: 46px 24px;
+}
+
+.planes-circles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  align-items: center;
+}
+
+.plane-circle {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  max-width: 340px;
+  width: 100%;
+  margin: 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(22, 31, 28, 0.85);
+  border: 1.5px solid rgba(104, 241, 43, 0.35);
+  color: var(--ink-light);
+  overflow: hidden;
+  transition: transform 0.35s var(--ease-editorial), border-color 0.3s ease;
+}
+
+.plane-circle.is-featured {
+  border-color: var(--lime);
+  box-shadow: 0 0 42px rgba(104, 241, 43, 0.18);
+}
+
+.plane-circle:hover {
+  transform: scale(1.03);
+  border-color: var(--lime);
+}
+
+.plane-circle__ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--lime);
+  pointer-events: none;
+  animation: dial-cw 36s linear infinite;
+}
+
+.plane-circle:nth-child(2) .plane-circle__ring {
+  animation: dial-ccw 44s linear infinite;
+}
+
+@keyframes dial-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes dial-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.plane-circle__core {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  gap: 6px;
+}
+
+.plane-circle__webgl {
+  position: absolute;
+  inset: 14%;
+  opacity: 0.42;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.plane-circle__kicker {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--lime);
+  text-transform: uppercase;
+}
+
+.plane-circle__metric {
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 2.4vw, 2.2rem);
+  font-weight: 800;
+  line-height: 1.05;
+  color: var(--cream);
+  font-variant-numeric: tabular-nums;
+}
+
+.plane-circle__sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-light-muted);
+  max-width: 24ch;
+}
+
+/* 8. Tilted Editorial Stickers & Quote SLA Band */
+.sticker-badge {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--lime);
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  transform: rotate(-1.8deg);
+}
+
+.sticker-badge.alt {
+  background: var(--paper);
+  transform: rotate(1.6deg);
+}
+
+.quote-band {
+  background: var(--obsidian);
+  color: var(--cream);
+  padding: 58px 24px;
+  border-top: 1.5px solid var(--lime);
+  border-bottom: 1.5px solid var(--lime);
+}
+
+.quote-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.quote-text {
+  font-family: var(--font-display);
+  font-size: clamp(1.9rem, 3.8vw, 3.4rem);
+  font-weight: 800;
+  line-height: 1.02;
+  text-transform: uppercase;
+  margin: 0;
+  max-width: 28ch;
+}
+
+.quote-text span {
+  color: var(--lime);
+}
+
+/* 9. Chande 2-Column Kinetic Footer */
+.chande-footer {
+  background: var(--obsidian);
+  color: var(--ink-light);
+  padding: 36px 24px 40px;
+}
+
+.chande-footer-grid {
+  display: grid;
+  grid-template-columns: 0.9fr 1.3fr;
+  gap: 28px;
+  align-items: stretch;
+}
+
+.footer-mosaic-box {
+  position: relative;
+  min-height: 220px;
+  border-radius: 20px;
+  border: 1.5px solid var(--lime);
+  overflow: hidden;
+  background: #080C0A;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.footer-mosaic-overlay {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  gap: 14px;
+}
+
+.footer-right {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.footer-cta-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.footer-links {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.footer-link-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--cream);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.footer-link-btn:hover {
+  color: var(--lime);
+  border-color: transparent;
 }
 
 .footer-wordmark {
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: clamp(2.4rem, 5vw, 4.5rem);
-  line-height: 0.9;
-  letter-spacing: -0.02em;
+  font-size: clamp(2.8rem, 6vw, 5.4rem);
+  line-height: 0.88;
+  letter-spacing: -0.025em;
   color: var(--cream);
 }
 
@@ -858,44 +1719,102 @@ button:disabled {
   font-size: 11.5px;
   color: var(--ink-light-muted);
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  text-align: right;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--obsidian-border);
+  padding-top: 14px;
 }
 
-@media (max-width: 1100px) {
+.mosaic-field-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@media (max-width: 1180px) {
+  .cl-bar,
+  .hdr-4col {
+    grid-template-columns: 1fr 1fr;
+    height: auto;
+  }
+  .hdr-cell:nth-child(2) {
+    border-right: none;
+  }
+  .hdr-cell:nth-child(1),
+  .hdr-cell:nth-child(2) {
+    border-bottom: 1px solid var(--border-ink);
+  }
+  .hero-wf-layout,
+  .intro-grid,
+  .chande-footer-grid {
+    grid-template-columns: 1fr;
+  }
+  .tracking-eyes-box {
+    align-items: flex-start;
+  }
+  .wf-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-bottom: 16px;
+  }
+  .wf-card--step2,
+  .wf-card--step3 {
+    margin-top: 0;
+  }
   .kpi-grid {
     grid-template-columns: repeat(2, 1fr);
   }
 }
 
 @media (max-width: 768px) {
-  .topbar {
-    padding: 12px 16px;
+  .cl-bar,
+  .hdr-4col {
+    grid-template-columns: 1fr;
   }
-  .hero-band,
+  .hdr-cell {
+    border-right: none;
+    border-bottom: 1px solid var(--border-ink);
+  }
+  .hdr-cell:last-child {
+    border-bottom: none;
+  }
+  .hero-waterfall,
   .kpi-band,
   .dark-section,
   .light-section,
-  .editorial-footer {
+  .intro-band,
+  .planes-band,
+  .quote-band,
+  .chande-footer {
     padding-left: 16px;
     padding-right: 16px;
   }
+  .wf-grid,
+  .planes-circles,
   .hero-grid,
   .kpi-grid,
   .charts-grid,
   .form-grid {
     grid-template-columns: 1fr;
   }
-  .footer-meta {
-    text-align: left;
+  .wf-card--step1 {
+    margin-top: 0;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .marquee-track,
   .pulse-dot,
-  .chaos-drawer {
+  .chaos-drawer,
+  .pillrun__track,
+  .plane-circle__ring,
+  .hero-scroll-dots span {
     animation: none;
+  }
+  .travel,
+  .cl-curtain,
+  .chande-cta__arr,
+  .chande-cta__text {
+    transition: none;
   }
 }
