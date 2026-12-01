@@ -50,9 +50,14 @@ func (s *OperatorServer) UpsertProxyRoute(ctx context.Context, req *aegisv1.Upse
 	var chaosTTL time.Duration
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
 		if vals := md.Get(chaosTTLMetadataKey); len(vals) > 0 {
-			if ms, err := strconv.ParseInt(vals[0], 10, 64); err == nil && ms > 0 {
-				chaosTTL = time.Duration(ms) * time.Millisecond
+			ms, err := strconv.ParseInt(vals[0], 10, 64)
+			if err != nil || ms < 0 {
+				return nil, status.Errorf(codes.InvalidArgument, "invalid %s metadata", chaosTTLMetadataKey)
 			}
+			if ms > int64(reconciler.MaxChaosTTL/time.Millisecond) {
+				return nil, status.Errorf(codes.InvalidArgument, "%s exceeds maximum %s", chaosTTLMetadataKey, reconciler.MaxChaosTTL)
+			}
+			chaosTTL = time.Duration(ms) * time.Millisecond
 		}
 	}
 	ds, _, err := s.reconciler.UpsertProxyRoute(req.NodeId, req.Route, chaosTTL)

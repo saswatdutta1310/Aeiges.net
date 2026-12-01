@@ -163,11 +163,10 @@ func (s *Store) SaveMetricRollup(nodeID string, frame *aegisv1.TelemetryFrame) (
 	s.rollupMu.Lock()
 	last := s.lastRollupNs[nodeID]
 	intervalNs := uint64(s.cfg.RollupInterval.Nanoseconds())
-	if last != 0 && tsNs > last && tsNs-last < intervalNs {
+	if last != 0 && (tsNs == last || (tsNs > last && tsNs-last < intervalNs)) {
 		s.rollupMu.Unlock()
 		return false, nil
 	}
-	s.lastRollupNs[nodeID] = tsNs
 	s.rollupMu.Unlock()
 
 	rollup := &aegisv1.TelemetryFrame{
@@ -183,6 +182,12 @@ func (s *Store) SaveMetricRollup(nodeID string, frame *aegisv1.TelemetryFrame) (
 	if err := s.SaveMetric(nodeID, rollup); err != nil {
 		return false, err
 	}
+
+	s.rollupMu.Lock()
+	if tsNs > s.lastRollupNs[nodeID] {
+		s.lastRollupNs[nodeID] = tsNs
+	}
+	s.rollupMu.Unlock()
 	return true, nil
 }
 
@@ -263,7 +268,6 @@ func (s *Store) SaveSandboxTransitions(nodeID string, tsNs uint64, sandboxes []*
 		mapKey := nodeID + "\x00" + sb.SandboxId
 		prev, ok := s.lastSandboxSt[mapKey]
 		if !ok || prev != sb.State {
-			s.lastSandboxSt[mapKey] = sb.State
 			changed = append(changed, sb)
 		}
 	}
@@ -288,6 +292,12 @@ func (s *Store) SaveSandboxTransitions(nodeID string, tsNs uint64, sandboxes []*
 	if err := wb.Flush(); err != nil {
 		return fmt.Errorf("flush sandbox transitions: %w", err)
 	}
+
+	s.rollupMu.Lock()
+	for _, sb := range changed {
+		s.lastSandboxSt[nodeID+"\x00"+sb.SandboxId] = sb.State
+	}
+	s.rollupMu.Unlock()
 	return nil
 }
 

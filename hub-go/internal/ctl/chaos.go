@@ -8,6 +8,7 @@ import (
 	"time"
 
 	aegisv1 "github.com/aegis-net/aegis-hub/gen/aegis/v1"
+	"github.com/aegis-net/aegis-hub/internal/reconciler"
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc/metadata"
 )
@@ -53,6 +54,18 @@ func newChaosSetCmd(opts *Options) *cobra.Command {
 			if routeID == "" {
 				return fmt.Errorf("--route is required")
 			}
+			if delay < 0 || delay.Milliseconds() > int64(reconciler.MaxChaosDelayMs) {
+				return fmt.Errorf("--delay must be between 0 and %dms", reconciler.MaxChaosDelayMs)
+			}
+			if jitter < 0 || jitter.Milliseconds() > int64(reconciler.MaxChaosJitterMs) {
+				return fmt.Errorf("--jitter must be between 0 and %dms", reconciler.MaxChaosJitterMs)
+			}
+			if ttl < 0 || ttl > reconciler.MaxChaosTTL {
+				return fmt.Errorf("--ttl must be between 0 and %s", reconciler.MaxChaosTTL)
+			}
+			if ttl > 0 && ttl < time.Millisecond {
+				return fmt.Errorf("--ttl must be at least 1ms")
+			}
 
 			client, conn, err := opts.dialOperator(cmd.Context())
 			if err != nil {
@@ -65,29 +78,29 @@ func newChaosSetCmd(opts *Options) *cobra.Command {
 				return err
 			}
 
-			// Preserve existing listen/upstream/protocol if user omits them when updating chaos on an existing route.
-			if listenAddr == "" || upstreamAddr == "" || !cmd.Flags().Changed("protocol") {
-				getCtx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
-				ds, getErr := client.GetDesiredState(getCtx, &aegisv1.GetDesiredStateRequest{NodeId: nodeID})
-				cancel()
-				if getErr == nil {
-					for _, r := range ds.ProxyRoutes {
-						if r.RouteId == routeID {
-							if listenAddr == "" {
-								listenAddr = r.ListenAddr
-							}
-							if upstreamAddr == "" {
-								upstreamAddr = r.UpstreamAddr
-							}
-							if !cmd.Flags().Changed("protocol") {
-								if r.Protocol == aegisv1.ProxyProtocol_PROXY_PROTOCOL_TCP {
-									protocolStr = "tcp"
-								} else {
-									protocolStr = "http"
-								}
-							}
-							break
+			var connectTimeoutMs uint32
+			// Preserve existing listen/upstream/protocol/connect_timeout if updating an existing route.
+			getCtx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
+			dsExisting, getErr := client.GetDesiredState(getCtx, &aegisv1.GetDesiredStateRequest{NodeId: nodeID})
+			cancel()
+			if getErr == nil {
+				for _, r := range dsExisting.ProxyRoutes {
+					if r.RouteId == routeID {
+						connectTimeoutMs = r.ConnectTimeoutMs
+						if listenAddr == "" {
+							listenAddr = r.ListenAddr
 						}
+						if upstreamAddr == "" {
+							upstreamAddr = r.UpstreamAddr
+						}
+						if !cmd.Flags().Changed("protocol") {
+							if r.Protocol == aegisv1.ProxyProtocol_PROXY_PROTOCOL_TCP {
+								protocolStr = "tcp"
+							} else {
+								protocolStr = "http"
+							}
+						}
+						break
 					}
 				}
 			}
@@ -160,12 +173,13 @@ func newChaosSetCmd(opts *Options) *cobra.Command {
 			chaos.Enabled = hasFault
 
 			route := &aegisv1.ProxyRouteConfig{
-				RouteId:      routeID,
-				ListenAddr:   listenAddr,
-				UpstreamAddr: upstreamAddr,
-				Protocol:     protoKind,
-				Enabled:      true,
-				Chaos:        chaos,
+				RouteId:          routeID,
+				ListenAddr:       listenAddr,
+				UpstreamAddr:     upstreamAddr,
+				Protocol:         protoKind,
+				Enabled:          true,
+				Chaos:            chaos,
+				ConnectTimeoutMs: connectTimeoutMs,
 			}
 
 			ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)

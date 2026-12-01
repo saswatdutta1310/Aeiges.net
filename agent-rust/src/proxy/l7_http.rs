@@ -25,6 +25,14 @@ use tracing::{info, warn};
 
 type ProxyBody = BoxBody<Bytes, hyper::Error>;
 
+struct ActiveConnGuard(Arc<RouteMetrics>);
+
+impl Drop for ActiveConnGuard {
+    fn drop(&mut self) {
+        self.0.active_connections.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 pub async fn bind_l7_listener(listen_addr: &str) -> Result<(TcpListener, SocketAddr), AgentError> {
     let listener =
         TcpListener::bind(listen_addr)
@@ -102,6 +110,7 @@ pub async fn serve_l7_listener(
 
                         tokio::spawn(async move {
                             metrics.active_connections.fetch_add(1, Ordering::Relaxed);
+                            let _conn_guard = ActiveConnGuard(metrics.clone());
                             let io = TokioIo::new(stream);
                             let svc = service_fn(move |req| {
                                 handle_http_request(
@@ -431,6 +440,10 @@ mod tests {
         assert_eq!(events[1].http_status, 200);
         assert_eq!(events[1].injected_fault, FaultType::None as i32);
 
+        drop(client);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(metrics.active_connections.load(Ordering::Relaxed), 0);
+
         let _ = cancel_tx.send(true);
         let _ = srv.await;
     }
@@ -513,6 +526,10 @@ mod tests {
         let resp2 = client.request(req2).await.unwrap();
         assert_eq!(resp2.status(), StatusCode::OK);
         assert_eq!(metrics.faults_injected.load(Ordering::Relaxed), 1);
+
+        drop(client);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(metrics.active_connections.load(Ordering::Relaxed), 0);
 
         let _ = cancel_tx.send(true);
         let _ = srv.await;

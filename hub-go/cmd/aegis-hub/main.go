@@ -27,13 +27,13 @@ import (
 
 func main() {
 	var (
-		grpcAddr   = flag.String("grpc-addr", envOrDefault("AEGIS_GRPC_ADDR", "127.0.0.1:9090"), "gRPC TCP listen address")
-		udsPath    = flag.String("uds-path", envOrDefault("AEGIS_UDS_PATH", ""), "optional gRPC Unix domain socket path")
-		httpAddr   = flag.String("http-addr", envOrDefault("AEGIS_HTTP_ADDR", "127.0.0.1:8080"), "HTTP/WS/Prometheus listen address")
-		dataDir    = flag.String("data-dir", envOrDefault("AEGIS_DATA_DIR", "./data/aegis-hub"), "BadgerDB storage directory")
-		inMemory   = flag.Bool("in-memory", false, "run BadgerDB purely in memory (ephemeral)")
-		metricsTTL = flag.Duration("metrics-ttl", 24*time.Hour, "BadgerDB TTL for 1s metric rollups")
-		flowsTTL   = flag.Duration("flows-ttl", 6*time.Hour, "BadgerDB TTL for proxy flow events")
+		grpcAddr       = flag.String("grpc-addr", envOrDefault("AEGIS_GRPC_ADDR", "127.0.0.1:9090"), "gRPC TCP listen address")
+		udsPath        = flag.String("uds-path", envOrDefault("AEGIS_UDS_PATH", ""), "optional gRPC Unix domain socket path")
+		httpAddr       = flag.String("http-addr", envOrDefault("AEGIS_HTTP_ADDR", "127.0.0.1:8080"), "HTTP/WS/Prometheus listen address")
+		dataDir        = flag.String("data-dir", envOrDefault("AEGIS_DATA_DIR", "./data/aegis-hub"), "BadgerDB storage directory")
+		inMemory       = flag.Bool("in-memory", false, "run BadgerDB purely in memory (ephemeral)")
+		metricsTTL     = flag.Duration("metrics-ttl", 24*time.Hour, "BadgerDB TTL for 1s metric rollups")
+		flowsTTL       = flag.Duration("flows-ttl", 6*time.Hour, "BadgerDB TTL for proxy flow events")
 		gcInterval     = flag.Duration("gc-interval", 5*time.Minute, "BadgerDB RunValueLogGC(0.5) interval")
 		authToken      = flag.String("auth-token", envOrDefault("AEGIS_AUTH_TOKEN", ""), "optional bearer token required for HTTP/WS and gRPC")
 		allowedOrigins = flag.String("allowed-origins", envOrDefault("AEGIS_ALLOWED_ORIGINS", ""), "comma-separated additional allowed WebSocket origins")
@@ -126,13 +126,44 @@ func run(ctx context.Context, logger *slog.Logger, cfg config) error {
 		}
 	}()
 
+	httpAPI := httpapi.NewServerWithConfig(brk, st, rec, logger, httpapi.ServerConfig{
+		AuthToken:      cfg.authToken,
+		AllowedOrigins: cfg.allowedOrigins,
+	})
+	httpSrv := &http.Server{
+		Addr:              cfg.httpAddr,
+		Handler:           httpAPI.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	stopServers := func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+			logger.Warn("http shutdown error", "err", err)
+		}
+
+		stopped := make(chan struct{})
+		go func() {
+			grpcSrv.GracefulStop()
+			close(stopped)
+		}()
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			grpcSrv.Stop()
+		}
+	}
+
 	if cfg.udsPath != "" {
 		if err := os.MkdirAll(filepath.Dir(cfg.udsPath), 0o750); err != nil {
+			grpcSrv.Stop()
 			return fmt.Errorf("create uds dir: %w", err)
 		}
 		_ = os.Remove(cfg.udsPath)
 		udsLis, err := net.Listen("unix", cfg.udsPath)
 		if err != nil {
+			grpcSrv.Stop()
 			return fmt.Errorf("listen grpc uds %s: %w", cfg.udsPath, err)
 		}
 		defer os.Remove(cfg.udsPath)
@@ -144,15 +175,6 @@ func run(ctx context.Context, logger *slog.Logger, cfg config) error {
 		}()
 	}
 
-	httpAPI := httpapi.NewServerWithConfig(brk, st, rec, logger, httpapi.ServerConfig{
-		AuthToken:      cfg.authToken,
-		AllowedOrigins: cfg.allowedOrigins,
-	})
-	httpSrv := &http.Server{
-		Addr:              cfg.httpAddr,
-		Handler:           httpAPI.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
 	go func() {
 		logger.Info("HTTP/WS/Prometheus server listening", "addr", cfg.httpAddr)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -160,31 +182,16 @@ func run(ctx context.Context, logger *slog.Logger, cfg config) error {
 		}
 	}()
 
+	var runErr error
 	select {
 	case <-ctx.Done():
 		logger.Info("shutting down aegis-hub gracefully")
 	case err := <-errCh:
-		return err
+		runErr = err
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
-		logger.Warn("http shutdown error", "err", err)
-	}
-
-	stopped := make(chan struct{})
-	go func() {
-		grpcSrv.GracefulStop()
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		grpcSrv.Stop()
-	}
-
-	return nil
+	stopServers()
+	return runErr
 }
 
 func splitCSV(raw string) []string {

@@ -222,3 +222,11 @@ func TestStoreTTLExpirationAndDiskGC(t *testing.T) {
 		t.Fatalf("expected expired metric to be gone, got %d", len(frames))
 	}
 }
+
+func TestKeySanitizeDoesNotCollide(t *testing.T) {
+	kSlash := MetricKey("a/b", 100)
+	kUnder := MetricKey("a_b", 100)
+	if bytes.Equal(kSlash, kUnder) {
+		t.Fatalf("expected distinct keys for a/b and a_b, both gave %q", kSlash)
+	}
+}

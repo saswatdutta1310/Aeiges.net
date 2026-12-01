@@ -5,7 +5,7 @@ import { ProcessTable } from "./components/ProcessTable";
 import { SandboxPanel } from "./components/SandboxPanel";
 import { TelemetryCharts } from "./components/TelemetryCharts";
 import { TopologyGraph } from "./components/TopologyGraph";
-import { formatBytes, formatUptime } from "./utils";
+import { formatBytes, formatRemainingTtl, formatUptime } from "./utils";
 
 const TABS = [
   { id: "overview", label: "Observatory" },
@@ -48,16 +48,40 @@ const KpiStrip = React.memo(function KpiStrip() {
 
   const health = frame?.agentHealth;
   const rssBytes = Number(health?.rssBytes ?? "0");
+  const rssBudgetPct = Math.min(100, (rssBytes / (8 * 1024 * 1024)) * 100);
   const rssOk = rssBytes <= 8 * 1024 * 1024;
+  const psiCpu = host?.psiCpu?.someAvg10 ?? 0;
+  const psiMem = host?.psiMemory?.someAvg10 ?? 0;
+  const psiIo = host?.psiIo?.someAvg10 ?? 0;
   const nodeTTLs = activeTTLs.filter((t) => !selectedNodeId || t.node_id === selectedNodeId);
+  const nextExpiryMs =
+    nodeTTLs.length > 0 ? Math.min(...nodeTTLs.map((t) => Number(t.remaining_ms ?? 0))) : 0;
+
+  const appliedGen = String(health?.appliedConfigGeneration ?? "0");
+  const desiredGen = String(desiredState?.generation ?? "0");
+  const isSynced = appliedGen === desiredGen;
 
   return (
-    <section className="kpi-band">
+    <section className="kpi-band" aria-label="Node health summary">
       <div className="container kpi-grid">
         <div className="kpi-card highlight">
-          <div className="kpi-label">aegisd Footprint</div>
+          <div className="kpi-top">
+            <span className="kpi-label">aegisd Footprint</span>
+            <span className={`pill ${rssOk ? "ok" : "danger"}`} style={{ fontSize: 10, padding: "1px 7px" }}>
+              {rssOk ? "< 8 MB OK" : "OVER 8 MB"}
+            </span>
+          </div>
           <div className="kpi-value" style={{ color: rssOk ? "var(--lime)" : "#FFB4B7" }}>
             {formatBytes(rssBytes)}
+          </div>
+          <div className="kpi-meter">
+            <div
+              className="kpi-meter-fill"
+              style={{
+                width: `${rssBudgetPct}%`,
+                background: rssOk ? "var(--lime)" : "var(--coral)",
+              }}
+            />
           </div>
           <div className="kpi-sub">
             Scan {health?.collectionDurationUs ?? "0"} µs · Drops {health?.droppedFrames ?? "0"}
@@ -65,39 +89,106 @@ const KpiStrip = React.memo(function KpiStrip() {
         </div>
 
         <div className="kpi-card">
-          <div className="kpi-label">Host CPU</div>
-          <div className="kpi-value">{cpuPct.toFixed(1)}%</div>
+          <div className="kpi-top">
+            <span className="kpi-label">Host CPU</span>
+            <span className="kpi-sub" style={{ marginTop: 0 }}>
+              {host?.numCpus ?? 0} cores
+            </span>
+          </div>
+          <div className="kpi-value" style={{ color: cpuPct > 85 ? "var(--coral)" : undefined }}>
+            {cpuPct.toFixed(1)}%
+          </div>
+          <div className="kpi-meter">
+            <div
+              className="kpi-meter-fill"
+              style={{
+                width: `${Math.min(100, cpuPct)}%`,
+                background: cpuPct > 85 ? "var(--coral)" : cpuPct > 65 ? "var(--amber)" : "var(--lime-deep)",
+              }}
+            />
+          </div>
           <div className="kpi-sub">
-            Load {(host?.loadAvg1m ?? 0).toFixed(2)} / {(host?.loadAvg5m ?? 0).toFixed(2)} ·{" "}
-            {host?.numCpus ?? 0} cores
+            Load {(host?.loadAvg1m ?? 0).toFixed(2)} / {(host?.loadAvg5m ?? 0).toFixed(2)} /{" "}
+            {(host?.loadAvg15m ?? 0).toFixed(2)}
           </div>
         </div>
 
         <div className="kpi-card">
-          <div className="kpi-label">Host Memory</div>
+          <div className="kpi-top">
+            <span className="kpi-label">Host Memory</span>
+            <span className="kpi-sub" style={{ marginTop: 0 }}>
+              RAM
+            </span>
+          </div>
           <div className="kpi-value">{memPct.toFixed(1)}%</div>
+          <div className="kpi-meter">
+            <div
+              className="kpi-meter-fill"
+              style={{
+                width: `${Math.min(100, memPct)}%`,
+                background: memPct > 88 ? "var(--coral)" : memPct > 72 ? "var(--amber)" : "var(--ink)",
+              }}
+            />
+          </div>
           <div className="kpi-sub">
-            {formatBytes(memUsed)} / {formatBytes(memTotal)}
+            {formatBytes(memUsed)} used of {formatBytes(memTotal)}
           </div>
         </div>
 
         <div className="kpi-card">
-          <div className="kpi-label">PSI Pressure (some10)</div>
-          <div className="kpi-value">{(host?.psiCpu?.someAvg10 ?? 0).toFixed(2)}%</div>
+          <div className="kpi-top">
+            <span className="kpi-label">PSI Stall Pressure</span>
+            <span
+              className={`pill ${psiCpu > 5 || psiMem > 5 ? "warn" : "info"}`}
+              style={{ fontSize: 10, padding: "1px 7px" }}
+            >
+              {psiCpu > 5 || psiMem > 5 ? "Contended" : "Healthy"}
+            </span>
+          </div>
+          <div className="kpi-value">{psiCpu.toFixed(2)}%</div>
+          <div className="kpi-meter">
+            <div
+              className="kpi-meter-fill"
+              style={{
+                width: `${Math.min(100, psiCpu * 10)}%`,
+                background: psiCpu > 5 ? "var(--coral)" : "var(--amber)",
+              }}
+            />
+          </div>
           <div className="kpi-sub">
-            Mem {(host?.psiMemory?.someAvg10 ?? 0).toFixed(2)}% · I/O{" "}
-            {(host?.psiIo?.someAvg10 ?? 0).toFixed(2)}%
+            Mem {psiMem.toFixed(2)}% · I/O {psiIo.toFixed(2)}% (10s avg)
           </div>
         </div>
 
         <div className="kpi-card">
-          <div className="kpi-label">Reconciler &amp; Chaos</div>
+          <div className="kpi-top">
+            <span className="kpi-label">Reconciler &amp; Chaos</span>
+            <span
+              className={`pill ${nodeTTLs.length > 0 ? "danger" : isSynced ? "ok" : "warn"}`}
+              style={{ fontSize: 10, padding: "1px 7px" }}
+            >
+              {nodeTTLs.length > 0
+                ? `${nodeTTLs.length} Active Fault`
+                : isSynced
+                  ? "Synced"
+                  : "Reconciling"}
+            </span>
+          </div>
           <div className="kpi-value" style={{ color: nodeTTLs.length > 0 ? "var(--coral)" : undefined }}>
-            Gen {health?.appliedConfigGeneration ?? "0"} / {desiredState?.generation ?? "0"}
+            Gen {appliedGen} / {desiredGen}
+          </div>
+          <div className="kpi-meter">
+            <div
+              className="kpi-meter-fill"
+              style={{
+                width: nodeTTLs.length > 0 ? "100%" : isSynced ? "100%" : "60%",
+                background: nodeTTLs.length > 0 ? "var(--coral)" : "var(--lime-deep)",
+              }}
+            />
           </div>
           <div className="kpi-sub truncate">
             {nodeTTLs.length > 0
-              ? `${nodeTTLs.length} active chaos TTL`
+              ? `Next fault auto-reverts in ${formatRemainingTtl(nextExpiryMs)}`
               : `Up ${formatUptime(host?.uptimeSecs)} · ${frame?.kernelVersion || "kernel -"}`}
           </div>
         </div>
@@ -144,6 +235,13 @@ export function App() {
     }
   };
 
+  const toggleDemoMode = (enableDemo) => {
+    const u = new URL(window.location.href);
+    u.searchParams.set("demo", enableDemo ? "1" : "0");
+    window.history.replaceState(null, "", u.toString());
+    store.reconfigure({ demo: enableDemo });
+  };
+
   const handleSaveHubSettings = (e) => {
     e.preventDefault();
     const trimmedUrl = hubUrlInput.trim().replace(/\/+$/, "");
@@ -152,7 +250,11 @@ export function App() {
       return;
     }
     try {
-      new URL(trimmedUrl);
+      const parsed = new URL(trimmedUrl);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        setSettingsError("Hub URL must start with http:// or https://.");
+        return;
+      }
     } catch {
       setSettingsError("Hub URL must be a valid http:// or https:// URL.");
       return;
@@ -170,7 +272,7 @@ export function App() {
     saveStorage("aegis.hubUrl", "");
     saveStorage("aegis.wsUrl", "");
     saveStorage("aegis.authToken", "");
-    const defaultUrl = import.meta.env.VITE_AEGIS_HUB_URL || window.location.origin;
+    const defaultUrl = (import.meta.env.VITE_AEGIS_HUB_URL || "").trim() || window.location.origin;
     setHubUrlInput(defaultUrl);
     setAuthTokenInput("");
     setSettingsError(undefined);
@@ -185,91 +287,96 @@ export function App() {
         ? "warn"
         : "danger";
 
+  const selectedNode = nodes.find((n) => n.nodeId === selectedNodeId);
+
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M8 1.5L14 4.8V11.2L8 14.5L2 11.2V4.8L8 1.5Z"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              />
-              <circle cx="8" cy="8" r="2.2" fill="currentColor" />
-            </svg>
+        <div className="container topbar-inner">
+          <div className="brand">
+            <div className="brand-mark" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M8 1.5L14 4.8V11.2L8 14.5L2 11.2V4.8L8 1.5Z"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                />
+                <circle cx="8" cy="8" r="2.2" fill="currentColor" />
+              </svg>
+            </div>
+            <div className="brand-copy">
+              <span className="brand-title">AEGIS-NET</span>
+              <span className="brand-sub">Kernel Observatory &amp; Chaos Control</span>
+            </div>
+            <span className={`pill ${statusTone}`}>
+              {connectionStatus === "connected" && <span className="pulse-dot" />}
+              {isDemoMode ? "DEMO LIVE" : connectionStatus.toUpperCase()}
+            </span>
           </div>
-          <span className="brand-title">AEGIS-NET</span>
-          <span className={`pill ${statusTone}`}>
-            {connectionStatus === "connected" && <span className="pulse-dot" />}
-            {isDemoMode ? "DEMO" : connectionStatus.toUpperCase()}
-          </span>
-        </div>
 
-        <nav className="tabs" aria-label="Primary plane navigation">
-          {TABS.map((t) => (
+          <nav className="tabs" aria-label="Primary plane navigation">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`tab-btn ${activeTab === t.id ? "active" : ""}`}
+                onClick={() => setActiveTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="controls">
+            <div className="node-picker">
+              <label htmlFor="node-select">Node</label>
+              <select
+                id="node-select"
+                aria-label="Target cluster node"
+                value={selectedNodeId ?? ""}
+                onChange={(e) => store.selectNode(e.target.value)}
+                style={{ maxWidth: 190 }}
+              >
+                {nodes.length === 0 ? (
+                  <option value="">No nodes connected</option>
+                ) : (
+                  nodes.map((n) => (
+                    <option key={n.nodeId} value={n.nodeId}>
+                      {n.connected ? "● " : "○ "}
+                      {n.nodeId}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
             <button
-              key={t.id}
               type="button"
-              className={`tab-btn ${activeTab === t.id ? "active" : ""}`}
-              onClick={() => setActiveTab(t.id)}
+              aria-expanded={settingsOpen}
+              aria-label="Hub connection and token settings"
+              className={`tab-btn outline ${settingsOpen || authError ? "active" : ""}`}
+              onClick={() => setSettingsOpen((v) => !v)}
+              title="Hub URL & Auth Token settings"
             >
-              {t.label}
+              {authToken ? "Hub 🔒" : "Hub ⚙"}
             </button>
-          ))}
-        </nav>
 
-        <div className="controls">
-          <label htmlFor="node-select">Node</label>
-          <select
-            id="node-select"
-            aria-label="Target cluster node"
-            value={selectedNodeId ?? ""}
-            onChange={(e) => store.selectNode(e.target.value)}
-            style={{ maxWidth: 180 }}
-          >
-            {nodes.length === 0 ? (
-              <option value="">No nodes</option>
-            ) : (
-              nodes.map((n) => (
-                <option key={n.nodeId} value={n.nodeId}>
-                  {n.nodeId}
-                </option>
-              ))
-            )}
-          </select>
-
-          <button
-            type="button"
-            aria-expanded={settingsOpen}
-            aria-label="Hub connection and token settings"
-            className={`tab-btn ${settingsOpen || authError ? "active" : ""}`}
-            onClick={() => setSettingsOpen((v) => !v)}
-            title="Hub URL & Auth Token settings"
-          >
-            {authToken ? "Hub 🔒" : "Hub ⚙"}
-          </button>
-
-          <button
-            type="button"
-            className="tab-btn"
-            onClick={() => {
-              const u = new URL(window.location.href);
-              u.searchParams.set("demo", isDemoMode ? "0" : "1");
-              window.history.replaceState(null, "", u.toString());
-              store.reconfigure({ demo: !isDemoMode });
-            }}
-          >
-            {isDemoMode ? "Exit Demo" : "Demo"}
-          </button>
+            <button
+              type="button"
+              className={`tab-btn outline ${isDemoMode ? "active" : ""}`}
+              onClick={() => toggleDemoMode(!isDemoMode)}
+            >
+              {isDemoMode ? "Exit Demo" : "Demo"}
+            </button>
+          </div>
         </div>
       </header>
 
       {settingsOpen && (
         <div className="hub-settings-bar" role="region" aria-label="Hub connection settings">
           <form className="container hub-settings-form" onSubmit={handleSaveHubSettings}>
-            <div className="form-field" style={{ flex: "1 1 240px" }}>
-              <label htmlFor="hub-url-input">Hub URL</label>
+            <div className="form-field" style={{ flex: "1 1 260px" }}>
+              <label htmlFor="hub-url-input">Hub Base URL</label>
               <input
                 id="hub-url-input"
                 type="url"
@@ -320,13 +427,13 @@ export function App() {
             <div className="demo-banner__copy">
               <span className="pill ok">DEMO MODE</span>
               <span>
-                Simulated 3-node Linux telemetry, chaos proxy, and cgroups v2 sandboxes running in your browser (no hub
-                or Linux agent needed).
+                Simulating 3 Linux nodes at 10 Hz with live PSI pressure, L4/L7 proxy flows, and cgroups v2
+                sandboxes right in your browser.
               </span>
             </div>
             <div className="demo-banner__actions">
               <button type="button" className="primary" onClick={() => setActiveTab("topology")}>
-                Inject Chaos
+                Open Chaos Topology
               </button>
             </div>
           </div>
@@ -336,29 +443,40 @@ export function App() {
       {(authError || (lastError && connectionStatus !== "connected")) && (
         <div className="notice-band">
           <div className="container">
-            <div className="notice-card" role="alert">
-              <span>
-                <strong>{authError ? "Authentication Error (401):" : "Stream Notice:"}</strong>{" "}
-                {lastError}
-              </span>
+            <div className={`notice-card ${authError ? "auth" : ""}`} role="alert">
+              <div className="notice-copy">
+                <strong>
+                  {authError
+                    ? "Authentication Required (HTTP 401)"
+                    : `Cannot connect to aegis-hub (${hubUrl})`}
+                </strong>
+                <span className="notice-sub">
+                  {authError
+                    ? lastError
+                    : "Start the local stack with `make up`, update Hub ⚙ settings, or explore immediately with Browser Demo."}
+                  {!authError && lastError ? ` (${lastError})` : ""}
+                </span>
+              </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {authError && (
-                  <button type="button" className="primary" onClick={() => setSettingsOpen(true)}>
-                    Configure Auth Token
+                <button
+                  type="button"
+                  className={authError ? "primary" : ""}
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  {authError ? "Configure Auth Token" : "Hub Settings"}
+                </button>
+                {!authError && (
+                  <button type="button" onClick={() => void store.refreshMetadata()}>
+                    Retry Now
                   </button>
                 )}
                 {!isDemoMode && (
                   <button
                     type="button"
                     className={authError ? "" : "primary"}
-                    onClick={() => {
-                      const u = new URL(window.location.href);
-                      u.searchParams.set("demo", "1");
-                      window.history.replaceState(null, "", u.toString());
-                      store.reconfigure({ demo: true });
-                    }}
+                    onClick={() => toggleDemoMode(true)}
                   >
-                    Launch Browser Demo (?demo=1)
+                    Launch Browser Demo
                   </button>
                 )}
               </div>
@@ -378,8 +496,12 @@ export function App() {
                   <div>
                     <div className="section-kicker">01 // Live 10Hz Telemetry</div>
                     <h2 className="section-title">Host Signals &amp; Agent Footprint</h2>
+                    <p className="section-desc">
+                      Zero-GC ring buffers tracking host CPU, memory, kernel stall pressure, and agent memory
+                      efficiency.
+                    </p>
                   </div>
-                  <span className="pill info">uPlot · Float64Array Ring Buffer</span>
+                  <span className="pill info">uPlot · 600-Sample Ring</span>
                 </div>
                 <TelemetryCharts />
               </div>
@@ -389,6 +511,10 @@ export function App() {
                   <div>
                     <div className="section-kicker">02 // Interactive Chaos Proxy</div>
                     <h2 className="section-title">Service Mesh &amp; Fault Injection</h2>
+                    <p className="section-desc">
+                      Select any proxy route node or edge below to inject latency, HTTP aborts, TCP RST drops, or
+                      bandwidth caps.
+                    </p>
                   </div>
                   <span className="pill info">TCP RST · HTTP 503 · Latency · Throttle</span>
                 </div>
@@ -401,6 +527,16 @@ export function App() {
         {activeTab === "topology" && (
           <section className="dark-section" style={{ flex: 1 }}>
             <div className="container">
+              <div className="section-header">
+                <div>
+                  <div className="section-kicker">Chaos Control Plane</div>
+                  <h2 className="section-title">Service Mesh &amp; Fault Injection</h2>
+                  <p className="section-desc">
+                    Create L4/L7 proxy routes and test resilience with auto-reverting TTL fault policies.
+                  </p>
+                </div>
+                <span className="pill info">Click any route to configure chaos</span>
+              </div>
               <TopologyGraph />
             </div>
           </section>
@@ -409,6 +545,17 @@ export function App() {
         {activeTab === "processes" && (
           <section className="light-section" style={{ flex: 1 }}>
             <div className="container">
+              <div className="section-header">
+                <div>
+                  <div className="section-kicker">Kernel Telemetry</div>
+                  <h2 className="section-title">Live Linux Process Inspector</h2>
+                  <p className="section-desc">
+                    Virtualized 60fps process list sampled from /proc/[pid] with CPU, RSS, I/O, and sandbox
+                    cgroup mapping.
+                  </p>
+                </div>
+                <span className="pill ok">Virtualized 60fps</span>
+              </div>
               <ProcessTable />
             </div>
           </section>
@@ -417,6 +564,16 @@ export function App() {
         {activeTab === "flows" && (
           <section className="light-section" style={{ flex: 1 }}>
             <div className="container">
+              <div className="section-header">
+                <div>
+                  <div className="section-kicker">Data-Plane Observability</div>
+                  <h2 className="section-title">L4/L7 Proxy Flows &amp; Route Counters</h2>
+                  <p className="section-desc">
+                    Real-time stream of connections, HTTP status codes, injected faults, and end-to-end latencies.
+                  </p>
+                </div>
+                <span className="pill info">Last 200 Flows / Node</span>
+              </div>
               <FlowStream />
             </div>
           </section>
@@ -425,6 +582,16 @@ export function App() {
         {activeTab === "sandboxes" && (
           <section className="light-section" style={{ flex: 1 }}>
             <div className="container">
+              <div className="section-header">
+                <div>
+                  <div className="section-kicker">Isolation Plane</div>
+                  <h2 className="section-title">Namespaces &amp; cgroups v2 Sandboxes</h2>
+                  <p className="section-desc">
+                    Launch and signal isolated workloads with per-cgroup memory, CPU quota, and PID limits.
+                  </p>
+                </div>
+                <span className="pill ok">nix::sched::clone + cgroup2</span>
+              </div>
               <SandboxPanel />
             </div>
           </section>
@@ -434,7 +601,9 @@ export function App() {
       <footer className="compact-footer">
         <div className="container compact-footer__inner">
           <span>
-            AEGIS-NET // Node: <strong>{selectedNodeId || "-"}</strong> · {isDemoMode ? "Simulated Browser Mode" : hubUrl}
+            AEGIS-NET // Node: <strong>{selectedNodeId || "-"}</strong>
+            {selectedNode?.hostname ? ` (${selectedNode.hostname})` : ""} ·{" "}
+            {isDemoMode ? "Simulated Browser Mode" : hubUrl}
           </span>
           <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
             {TABS.map((t) => (

@@ -56,25 +56,58 @@ export const SandboxPanel = React.memo(function SandboxPanel() {
   const [cpuQuotaPct, setCpuQuotaPct] = useState("50");
   const [pidsMax, setPidsMax] = useState("32");
   const [isolatePid, setIsolatePid] = useState(true);
+  const [isolateNet, setIsolateNet] = useState(false);
   const [isolateUts, setIsolateUts] = useState(true);
   const [isolateIpc, setIsolateIpc] = useState(true);
   const [isolateMnt, setIsolateMnt] = useState(false);
   const [formError, setFormError] = useState(undefined);
+  const [formNotice, setFormNotice] = useState(undefined);
   const [submitting, setSubmitting] = useState(false);
 
   const handleLaunch = async (e) => {
     e.preventDefault();
-    if (!nodeId || !sandboxId.trim() || !command.trim()) return;
+    if (!nodeId) return;
+    const cleanId = sandboxId.trim();
+    const cleanCmd = command.trim();
+    if (!cleanId) {
+      setFormError("Sandbox ID is required.");
+      return;
+    }
+    if (!/^[a-zA-Z0-9._-]+$/.test(cleanId) || cleanId === "." || cleanId === "..") {
+      setFormError("Sandbox ID may only contain letters, digits, '-', '_', or '.'.");
+      return;
+    }
+    if (!cleanCmd) {
+      setFormError("Command is required (e.g. /bin/sleep).");
+      return;
+    }
+    const memMbNum = Number(memMaxMb);
+    const cpuPctNum = Number(cpuQuotaPct);
+    const pidsNum = Number(pidsMax);
+    if (!Number.isFinite(memMbNum) || memMbNum < 0) {
+      setFormError("Memory Max (MB) must be 0 or greater.");
+      return;
+    }
+    if (!Number.isFinite(cpuPctNum) || cpuPctNum < 0) {
+      setFormError("CPU Quota (%) must be 0 or greater.");
+      return;
+    }
+    if (!Number.isFinite(pidsNum) || pidsNum < 0 || !Number.isInteger(pidsNum)) {
+      setFormError("PIDs Max must be a non-negative integer.");
+      return;
+    }
+
     setSubmitting(true);
     setFormError(undefined);
+    setFormNotice(undefined);
     try {
-      const memBytes = Math.max(0, Number(memMaxMb) || 0) * 1024 * 1024;
+      const memBytes = Math.round(memMbNum * 1024 * 1024);
       const cpuPeriod = 100_000;
-      const cpuQuota = Math.round((Math.max(0, Number(cpuQuotaPct) || 0) / 100) * cpuPeriod);
+      const cpuQuota = Math.round((cpuPctNum / 100) * cpuPeriod);
       const spec = SandboxSpec.create({
-        sandboxId: sandboxId.trim(),
-        name: name.trim() || sandboxId.trim(),
-        command: command.trim(),
+        sandboxId: cleanId,
+        name: name.trim() || cleanId,
+        command: cleanCmd,
         args: argsText
           .split(/\s+/)
           .map((s) => s.trim())
@@ -83,7 +116,7 @@ export const SandboxPanel = React.memo(function SandboxPanel() {
         env: {},
         namespaces: {
           isolatePid,
-          isolateNet: false,
+          isolateNet,
           isolateMnt,
           isolateUts,
           isolateIpc,
@@ -94,12 +127,13 @@ export const SandboxPanel = React.memo(function SandboxPanel() {
           memoryHighBytes: String(Math.round(memBytes * 0.85)),
           cpuQuotaUs: String(cpuQuota),
           cpuPeriodUs: String(cpuPeriod),
-          pidsMax: String(Math.max(0, Number(pidsMax) || 0)),
+          pidsMax: String(pidsNum),
         },
         desiredState: SandboxDesiredState.SANDBOX_DESIRED_RUNNING,
       });
       await store.upsertSandbox(nodeId, spec);
       await store.refreshDesiredState(nodeId);
+      setFormNotice(`Sandbox "${cleanId}" submitted to ${nodeId}.`);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -111,6 +145,7 @@ export const SandboxPanel = React.memo(function SandboxPanel() {
     if (!nodeId) return;
     setSubmitting(true);
     setFormError(undefined);
+    setFormNotice(undefined);
     try {
       await store.deleteSandbox(nodeId, id);
       await store.refreshDesiredState(nodeId);
@@ -129,9 +164,9 @@ export const SandboxPanel = React.memo(function SandboxPanel() {
         <div className="table-toolbar">
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <strong>
-              cgroups v2 &amp; Namespace Sandboxes ({sandboxes.length} live / {desiredCount} desired)
+              Isolated Sandboxes ({sandboxes.length} live / {desiredCount} desired)
             </strong>
-            <span className="pill ok">nix::sched::clone + cgroup2</span>
+            {nodeId && <span className="pill info">Node: {nodeId}</span>}
           </div>
         </div>
 
@@ -139,20 +174,20 @@ export const SandboxPanel = React.memo(function SandboxPanel() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Sandbox ID</th>
+                <th>Sandbox</th>
                 <th>PID</th>
-                <th>State</th>
-                <th>Memory (current / limit)</th>
+                <th>Lifecycle</th>
+                <th>Memory Usage</th>
                 <th>CPU Time</th>
-                <th>Cgroup Path</th>
+                <th>Cgroup v2 Path</th>
                 <th>Controls</th>
               </tr>
             </thead>
             <tbody>
               {sandboxes.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ color: "var(--ink-muted)" }}>
-                    No live sandboxes reported on {nodeId ?? "selected node"}.
+                  <td colSpan={7} style={{ color: "var(--ink-muted)", padding: "24px 10px" }}>
+                    No live sandboxes reported on {nodeId ?? "selected node"}. Use the form below to launch one.
                   </td>
                 </tr>
               ) : (
@@ -172,12 +207,15 @@ export const SandboxPanel = React.memo(function SandboxPanel() {
                       <td>
                         <span className={`pill ${st.tone}`}>{st.label}</span>
                         {sb.errorMessage && (
-                          <div style={{ color: "#9e1c21", fontSize: 11 }}>{sb.errorMessage}</div>
+                          <div style={{ color: "#9e1c21", fontSize: 11, marginTop: 3 }}>{sb.errorMessage}</div>
                         )}
                       </td>
-                      <td style={{ minWidth: 210 }}>
-                        <div>
-                          {formatBytes(cur)} / {lim > 0 ? formatBytes(lim) : "unlimited"}
+                      <td style={{ minWidth: 220 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                          <span>
+                            {formatBytes(cur)} / {lim > 0 ? formatBytes(lim) : "unlimited"}
+                          </span>
+                          {lim > 0 && <span style={{ color: "var(--ink-muted)" }}>{pct.toFixed(0)}%</span>}
                         </div>
                         {lim > 0 && (
                           <div className="progress-track" style={{ marginTop: 4 }}>
@@ -241,67 +279,85 @@ export const SandboxPanel = React.memo(function SandboxPanel() {
             </tbody>
           </table>
         </div>
-        {error && <div style={{ color: "#9e1c21", marginTop: 8 }}>Signal error: {error}</div>}
+        {error && (
+          <div className="form-error-banner" style={{ marginTop: 10 }} role="alert">
+            Signal error: {error}
+          </div>
+        )}
       </div>
 
       <form className="card" onSubmit={handleLaunch}>
         <div className="table-toolbar">
           <strong>Launch / Update Isolated Sandbox</strong>
+          <span className="pill info">cgroups v2 limits + Linux namespaces</span>
         </div>
         <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
           <div className="form-field">
-            <label>Sandbox ID</label>
-            <input value={sandboxId} onChange={(e) => setSandboxId(e.target.value)} required />
+            <label htmlFor="sb-id">Sandbox ID</label>
+            <input id="sb-id" value={sandboxId} onChange={(e) => setSandboxId(e.target.value)} required />
           </div>
           <div className="form-field">
-            <label>Name</label>
-            <input value={name} onChange={(e) => setName(e.target.value)} />
+            <label htmlFor="sb-name">Display Name</label>
+            <input id="sb-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="form-field">
-            <label>Command</label>
-            <input value={command} onChange={(e) => setCommand(e.target.value)} required />
+            <label htmlFor="sb-cmd">Command</label>
+            <input id="sb-cmd" value={command} onChange={(e) => setCommand(e.target.value)} required />
           </div>
           <div className="form-field">
-            <label>Args (space separated)</label>
-            <input value={argsText} onChange={(e) => setArgsText(e.target.value)} />
+            <label htmlFor="sb-args">Arguments</label>
+            <input id="sb-args" value={argsText} onChange={(e) => setArgsText(e.target.value)} />
           </div>
           <div className="form-field">
-            <label>Memory Max (MB)</label>
-            <input value={memMaxMb} onChange={(e) => setMemMaxMb(e.target.value)} />
+            <label htmlFor="sb-mem">Memory Limit (MB, 0=max)</label>
+            <input id="sb-mem" value={memMaxMb} onChange={(e) => setMemMaxMb(e.target.value)} />
           </div>
           <div className="form-field">
-            <label>CPU Quota (% of 1 core)</label>
-            <input value={cpuQuotaPct} onChange={(e) => setCpuQuotaPct(e.target.value)} />
+            <label htmlFor="sb-cpu">CPU Quota (% of 1 core)</label>
+            <input id="sb-cpu" value={cpuQuotaPct} onChange={(e) => setCpuQuotaPct(e.target.value)} />
           </div>
           <div className="form-field">
-            <label>PIDs Max</label>
-            <input value={pidsMax} onChange={(e) => setPidsMax(e.target.value)} />
+            <label htmlFor="sb-pids">PIDs Limit (0=max)</label>
+            <input id="sb-pids" value={pidsMax} onChange={(e) => setPidsMax(e.target.value)} />
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 16, marginTop: 12, flexWrap: "wrap", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 16, marginTop: 14, flexWrap: "wrap", alignItems: "center" }}>
           <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <input type="checkbox" checked={isolatePid} onChange={(e) => setIsolatePid(e.target.checked)} />
-            CLONE_NEWPID
+            PID Isolation (CLONE_NEWPID)
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <input type="checkbox" checked={isolateUts} onChange={(e) => setIsolateUts(e.target.checked)} />
-            CLONE_NEWUTS
+            Hostname (CLONE_NEWUTS)
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <input type="checkbox" checked={isolateIpc} onChange={(e) => setIsolateIpc(e.target.checked)} />
-            CLONE_NEWIPC
+            IPC (CLONE_NEWIPC)
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <input type="checkbox" checked={isolateNet} onChange={(e) => setIsolateNet(e.target.checked)} />
+            Network (CLONE_NEWNET)
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <input type="checkbox" checked={isolateMnt} onChange={(e) => setIsolateMnt(e.target.checked)} />
-            CLONE_NEWNS (mnt)
+            Mount (CLONE_NEWNS)
           </label>
           <button type="submit" className="primary" disabled={!nodeId || submitting}>
             {submitting ? "Deploying..." : "Deploy Sandbox"}
           </button>
         </div>
 
-        {formError && <div style={{ color: "#9e1c21", marginTop: 8 }}>{formError}</div>}
+        {formNotice && (
+          <div className="form-success-banner" style={{ marginTop: 10 }} role="status">
+            {formNotice}
+          </div>
+        )}
+        {formError && (
+          <div className="form-error-banner" style={{ marginTop: 10 }} role="alert">
+            {formError}
+          </div>
+        )}
       </form>
     </div>
   );

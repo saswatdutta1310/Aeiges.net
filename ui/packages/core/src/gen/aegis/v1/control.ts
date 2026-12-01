@@ -184,7 +184,11 @@ export interface ChaosPolicy {
   latency?: LatencyFault | undefined;
   drop?: DropFault | undefined;
   httpFault?: HttpFault | undefined;
-  throttle?: ThrottleFault | undefined;
+  throttle?:
+    | ThrottleFault
+    | undefined;
+  /** Optional Unix epoch deadline in milliseconds; when > 0, the agent disables chaos locally once passed. */
+  expiresAtUnixMs: string;
 }
 
 export interface LatencyFault {
@@ -1609,7 +1613,14 @@ export const ProxyRouteConfig: MessageFns<ProxyRouteConfig> = {
 };
 
 function createBaseChaosPolicy(): ChaosPolicy {
-  return { enabled: false, latency: undefined, drop: undefined, httpFault: undefined, throttle: undefined };
+  return {
+    enabled: false,
+    latency: undefined,
+    drop: undefined,
+    httpFault: undefined,
+    throttle: undefined,
+    expiresAtUnixMs: "0",
+  };
 }
 
 export const ChaosPolicy: MessageFns<ChaosPolicy> = {
@@ -1628,6 +1639,9 @@ export const ChaosPolicy: MessageFns<ChaosPolicy> = {
     }
     if (message.throttle !== undefined) {
       ThrottleFault.encode(message.throttle, writer.uint32(42).fork()).join();
+    }
+    if (message.expiresAtUnixMs !== "0") {
+      writer.uint32(48).uint64(message.expiresAtUnixMs);
     }
     return writer;
   },
@@ -1685,6 +1699,14 @@ export const ChaosPolicy: MessageFns<ChaosPolicy> = {
             message.throttle = ThrottleFault.decode(reader, reader.uint32());
             continue;
           }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.expiresAtUnixMs = reader.uint64().toString();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1708,6 +1730,11 @@ export const ChaosPolicy: MessageFns<ChaosPolicy> = {
         ? HttpFault.fromJSON(object.http_fault)
         : undefined,
       throttle: isSet(object.throttle) ? ThrottleFault.fromJSON(object.throttle) : undefined,
+      expiresAtUnixMs: isSet(object.expiresAtUnixMs)
+        ? globalThis.String(object.expiresAtUnixMs)
+        : isSet(object.expires_at_unix_ms)
+        ? globalThis.String(object.expires_at_unix_ms)
+        : "0",
     };
   },
 
@@ -1728,6 +1755,9 @@ export const ChaosPolicy: MessageFns<ChaosPolicy> = {
     if (message.throttle !== undefined) {
       obj.throttle = ThrottleFault.toJSON(message.throttle);
     }
+    if (message.expiresAtUnixMs !== "0") {
+      obj.expiresAtUnixMs = message.expiresAtUnixMs;
+    }
     return obj;
   },
 
@@ -1747,6 +1777,7 @@ export const ChaosPolicy: MessageFns<ChaosPolicy> = {
     message.throttle = (object.throttle !== undefined && object.throttle !== null)
       ? ThrottleFault.fromPartial(object.throttle)
       : undefined;
+    message.expiresAtUnixMs = object.expiresAtUnixMs ?? "0";
     return message;
   },
 };

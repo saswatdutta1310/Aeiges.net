@@ -150,3 +150,57 @@ func TestDriftDetectionOnAgentHelloAndChaosTTLAutoRevert(t *testing.T) {
 		t.Fatalf("expected 0 active chaos TTLs after expiry, got %d", eng.ActiveChaosCount())
 	}
 }
+
+func TestGetDesiredStateNoPhantomNodeAndHydratesChaosTTLs(t *testing.T) {
+	st, err := store.Open(context.Background(), store.Config{InMemory: true})
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	eng1, err := NewEngine(st, nil)
+	if err != nil {
+		t.Fatalf("NewEngine 1: %v", err)
+	}
+	// Reading desired state for an unknown node must not register it as a phantom node.
+	if _, err := eng1.GetDesiredState("ghost-node"); err != nil {
+		t.Fatalf("GetDesiredState ghost: %v", err)
+	}
+	if got := eng1.ListNodes(); len(got) != 0 {
+		t.Fatalf("expected 0 nodes after read-only GetDesiredState, got %d", len(got))
+	}
+
+	_, _, err = eng1.UpsertProxyRoute("node-hydrate", &aegisv1.ProxyRouteConfig{
+		RouteId:      "r1",
+		ListenAddr:   ":8000",
+		UpstreamAddr: ":9000",
+		Enabled:      true,
+		Chaos: &aegisv1.ChaosPolicy{
+			Enabled: true,
+			Latency: &aegisv1.LatencyFault{Probability: 1, DelayMs: 50},
+		},
+	}, 150*time.Millisecond)
+	if err != nil {
+		t.Fatalf("UpsertProxyRoute: %v", err)
+	}
+	eng1.Stop()
+
+	// NewEngine hydrated from store must reschedule unexpired chaos TTL timers.
+	eng2, err := NewEngine(st, nil)
+	if err != nil {
+		t.Fatalf("NewEngine 2: %v", err)
+	}
+	defer eng2.Stop()
+
+	if eng2.ActiveChaosCount() != 1 {
+		t.Fatalf("expected hydrated active chaos TTL count = 1, got %d", eng2.ActiveChaosCount())
+	}
+	time.Sleep(250 * time.Millisecond)
+	ds, err := eng2.GetDesiredState("node-hydrate")
+	if err != nil {
+		t.Fatalf("GetDesiredState after expiry: %v", err)
+	}
+	if ds.ProxyRoutes[0].Chaos.GetEnabled() {
+		t.Fatalf("expected hydrated chaos TTL to auto-revert after expiry")
+	}
+}

@@ -1,7 +1,7 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useAegisSelector, useAegisStore } from "@aegis/core";
-import { formatBytes, processStateText } from "../utils";
+import { formatBytes, processStateMeta } from "../utils";
 
 export const ProcessTable = React.memo(function ProcessTable() {
   const store = useAegisStore();
@@ -70,7 +70,7 @@ export const ProcessTable = React.memo(function ProcessTable() {
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 34,
+    estimateSize: () => 36,
     overscan: 8,
   });
 
@@ -86,28 +86,53 @@ export const ProcessTable = React.memo(function ProcessTable() {
   return (
     <div className="card">
       <div className="table-toolbar">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <strong>Linux Process Table ({rows.length} active)</strong>
-          <span className="pill ok">Virtualized 60fps</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <strong>
+            Active Processes ({rows.length}
+            {search.trim() ? ` of ${processes.length}` : ""})
+          </strong>
+          {selectedNodeId && <span className="pill info">Node: {selectedNodeId}</span>}
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <input
             type="search"
-            placeholder="Filter comm, cmdline, PID, sandbox..."
+            aria-label="Filter processes by name, command line, PID, or sandbox"
+            placeholder="Filter name, command, PID, sandbox..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            style={{ width: 250 }}
+            style={{ width: 260 }}
           />
-          <button type="button" onClick={() => toggleSort("cpu")}>
+          {search && (
+            <button type="button" onClick={() => setSearch("")}>
+              Clear
+            </button>
+          )}
+          <button
+            type="button"
+            className={sortCol === "cpu" ? "chip-active" : ""}
+            onClick={() => toggleSort("cpu")}
+          >
             CPU {sortCol === "cpu" ? (desc ? "↓" : "↑") : ""}
           </button>
-          <button type="button" onClick={() => toggleSort("rss")}>
+          <button
+            type="button"
+            className={sortCol === "rss" ? "chip-active" : ""}
+            onClick={() => toggleSort("rss")}
+          >
             RSS {sortCol === "rss" ? (desc ? "↓" : "↑") : ""}
           </button>
-          <button type="button" onClick={() => toggleSort("io")}>
+          <button
+            type="button"
+            className={sortCol === "io" ? "chip-active" : ""}
+            onClick={() => toggleSort("io")}
+          >
             I/O {sortCol === "io" ? (desc ? "↓" : "↑") : ""}
           </button>
-          <button type="button" onClick={() => toggleSort("pid")}>
+          <button
+            type="button"
+            className={sortCol === "pid" ? "chip-active" : ""}
+            onClick={() => toggleSort("pid")}
+          >
             PID {sortCol === "pid" ? (desc ? "↓" : "↑") : ""}
           </button>
         </div>
@@ -118,7 +143,7 @@ export const ProcessTable = React.memo(function ProcessTable() {
           <span>PID</span>
           <span>PPID</span>
           <span>UID</span>
-          <span>S</span>
+          <span>STATE</span>
           <span>THR</span>
           <span>CPU%</span>
           <span>RSS</span>
@@ -127,43 +152,63 @@ export const ProcessTable = React.memo(function ProcessTable() {
           <span>COMMAND</span>
         </div>
 
-        <div style={{ height: virtualizer.getTotalSize(), position: "relative", width: "100%" }}>
-          {virtualizer.getVirtualItems().map((vRow) => {
-            const p = rows[vRow.index];
-            const ioTotal = Number(p.ioReadBytes ?? "0") + Number(p.ioWriteBytes ?? "0");
-            return (
-              <div
-                key={p.pid}
-                className="proc-row"
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  height: `${vRow.size}px`,
-                  transform: `translateY(${vRow.start}px)`,
-                }}
-              >
-                <span>{p.pid}</span>
-                <span>{p.ppid}</span>
-                <span>{p.uid}</span>
-                <span>{processStateText(p.state)}</span>
-                <span>{p.numThreads}</span>
-                <span style={{ color: p.cpuPercent > 50 ? "#E5484D" : "#207A0A", fontWeight: 700 }}>
-                  {p.cpuPercent.toFixed(1)}%
-                </span>
-                <span>{formatBytes(p.rssBytes)}</span>
-                <span>{formatBytes(ioTotal)}</span>
-                <span className="truncate">
-                  {p.sandboxId ? <span className="pill ok">{p.sandboxId}</span> : "-"}
-                </span>
-                <span className="truncate" title={p.cmdline || p.comm}>
-                  {p.cmdline || p.comm}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+        {rows.length === 0 ? (
+          <div className="empty-state">
+            <div>
+              {processes.length === 0
+                ? "Waiting for process metrics from the selected node..."
+                : `No processes matched "${search}".`}
+            </div>
+            {search && (
+              <button type="button" onClick={() => setSearch("")}>
+                Clear filter
+              </button>
+            )}
+          </div>
+        ) : (
+          <div style={{ height: virtualizer.getTotalSize(), position: "relative", minWidth: 940 }}>
+            {virtualizer.getVirtualItems().map((vRow) => {
+              const p = rows[vRow.index];
+              const ioTotal = Number(p.ioReadBytes ?? "0") + Number(p.ioWriteBytes ?? "0");
+              const st = processStateMeta(p.state);
+              return (
+                <div
+                  key={p.pid}
+                  className="proc-row"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    height: `${vRow.size}px`,
+                    transform: `translateY(${vRow.start}px)`,
+                  }}
+                >
+                  <span>{p.pid}</span>
+                  <span>{p.ppid}</span>
+                  <span>{p.uid}</span>
+                  <span>
+                    <span className={`pill ${st.tone}`} style={{ fontSize: 10, padding: "1px 7px" }}>
+                      {st.label}
+                    </span>
+                  </span>
+                  <span>{p.numThreads}</span>
+                  <span style={{ color: p.cpuPercent > 50 ? "#9e1c21" : "#1E740A", fontWeight: 700 }}>
+                    {p.cpuPercent.toFixed(1)}%
+                  </span>
+                  <span>{formatBytes(p.rssBytes)}</span>
+                  <span>{formatBytes(ioTotal)}</span>
+                  <span className="truncate">
+                    {p.sandboxId ? <span className="pill ok">{p.sandboxId}</span> : "-"}
+                  </span>
+                  <span className="truncate" title={p.cmdline || p.comm}>
+                    {p.cmdline || p.comm}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

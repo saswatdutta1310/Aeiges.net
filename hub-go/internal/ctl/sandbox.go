@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -286,9 +288,15 @@ func newSandboxStopCmd(opts *Options) *cobra.Command {
 			}
 
 			if kill {
-				sigURL := fmt.Sprintf("%s/api/v1/nodes/%s/sandboxes/%s/signal", opts.httpBaseURL(), nodeID, id)
-				if resp, sigErr := opts.httpJSONRequest(ctx, http.MethodPost, sigURL, bytes.NewBufferString(`{"signal":"KILL"}`)); sigErr == nil {
-					_ = resp.Body.Close()
+				sigURL := fmt.Sprintf("%s/api/v1/nodes/%s/sandboxes/%s/signal", opts.httpBaseURL(), url.PathEscape(nodeID), url.PathEscape(id))
+				resp, sigErr := opts.httpJSONRequest(ctx, http.MethodPost, sigURL, bytes.NewBufferString(`{"signal":"KILL"}`))
+				if sigErr != nil {
+					return fmt.Errorf("dispatch SIGKILL signal: %w", sigErr)
+				}
+				bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+				_ = resp.Body.Close()
+				if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+					return fmt.Errorf("dispatch SIGKILL signal: status %d (%s)", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
 				}
 			}
 
@@ -357,7 +365,7 @@ func newSandboxRemoveCmd(opts *Options) *cobra.Command {
 
 func fetchLiveSandboxStatuses(ctx context.Context, opts *Options, nodeID string) map[string]*aegisv1.SandboxStatus {
 	out := make(map[string]*aegisv1.SandboxStatus)
-	snapURL := fmt.Sprintf("%s/api/v1/nodes/%s/snapshot", opts.httpBaseURL(), nodeID)
+	snapURL := fmt.Sprintf("%s/api/v1/nodes/%s/snapshot", opts.httpBaseURL(), url.PathEscape(nodeID))
 	resp, err := opts.httpJSONRequest(ctx, http.MethodGet, snapURL, nil)
 	if err != nil {
 		return out

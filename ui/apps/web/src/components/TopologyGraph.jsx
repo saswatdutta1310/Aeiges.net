@@ -1,5 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Background, Controls, MarkerType, ReactFlow } from "@xyflow/react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Background,
+  Controls,
+  Handle,
+  MarkerType,
+  Position,
+  ReactFlow,
+  useReactFlow,
+} from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
   ChaosPolicy,
@@ -13,16 +21,141 @@ import {
   computeRouteRps,
   formatBytes,
   formatDurationNs,
+  formatRemainingTtl,
   p95LatencyNs,
   protocolText,
+  validateChaosInputs,
+  validateHostPort,
 } from "../utils";
 
 const TTL_PRESETS = [
   { label: "10s", ms: 10_000 },
   { label: "30s", ms: 30_000 },
   { label: "60s", ms: 60_000 },
+  { label: "5m", ms: 300_000 },
   { label: "Permanent", ms: 0 },
 ];
+
+const AgentNode = React.memo(function AgentNode({ data }) {
+  return (
+    <div className="rf-node rf-node--agent">
+      <Handle type="source" position={Position.Right} style={{ background: "#68F12B" }} />
+      <div className="rf-node__head">
+        <span className="rf-node__title">aegisd</span>
+        <span className="rf-node__tag">AGENT</span>
+      </div>
+      <div className="rf-node__meta">
+        <div>Host: {data.hostname}</div>
+        <div>
+          RSS: {data.rss} · {data.routeCount} routes · {data.sandboxCount} sandboxes
+        </div>
+      </div>
+    </div>
+  );
+});
+
+const ProxyRouteNode = React.memo(function ProxyRouteNode({ data }) {
+  return (
+    <div
+      className={`rf-node rf-node--proxy ${data.chaosOn ? "is-chaos" : ""} ${data.isSelected ? "is-selected" : ""}`}
+    >
+      <Handle type="target" position={Position.Left} style={{ background: "#68F12B" }} />
+      <Handle
+        type="source"
+        position={Position.Right}
+        style={{ background: data.chaosOn ? "#E5484D" : "#68F12B" }}
+      />
+      <div className="rf-node__head">
+        <span className="rf-node__title" title={data.routeId}>
+          {data.routeId}
+        </span>
+        <span className={`rf-node__tag ${data.chaosOn ? "danger" : ""}`}>{data.protocol}</span>
+      </div>
+      <div className="rf-node__meta">
+        <div>Listen {data.listenAddr}</div>
+        <div>
+          {data.rps} rps · p95 {data.p95}
+        </div>
+      </div>
+      <div className="rf-node__badges">
+        {data.faultBadges.length > 0 ? (
+          data.faultBadges.map((b) => (
+            <span key={b} className="pill danger" style={{ fontSize: 10, padding: "1px 6px" }}>
+              {b}
+            </span>
+          ))
+        ) : (
+          <span className="pill ok" style={{ fontSize: 10, padding: "1px 6px" }}>
+            HEALTHY
+          </span>
+        )}
+        {data.ttlLabel && (
+          <span className="pill warn" style={{ fontSize: 10, padding: "1px 6px" }}>
+            TTL {data.ttlLabel}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+});
+
+const UpstreamNode = React.memo(function UpstreamNode({ data }) {
+  return (
+    <div className="rf-node rf-node--upstream">
+      <Handle type="target" position={Position.Left} style={{ background: "#68F12B" }} />
+      <div className="rf-node__head">
+        <span className="rf-node__title">Upstream</span>
+        <span className="rf-node__tag">TARGET</span>
+      </div>
+      <div className="rf-node__meta">
+        <div>{data.upstreamAddr}</div>
+        <div>
+          Reqs {data.totalRequests} · Faults {data.faultsInjected} · Drops {data.droppedConnections}
+        </div>
+      </div>
+    </div>
+  );
+});
+
+const SandboxNode = React.memo(function SandboxNode({ data }) {
+  return (
+    <div className="rf-node rf-node--sandbox">
+      <Handle type="target" position={Position.Left} style={{ background: "#68F12B" }} />
+      <div className="rf-node__head">
+        <span className="rf-node__title" title={data.sandboxId}>
+          {data.sandboxId}
+        </span>
+        <span className="rf-node__tag">SANDBOX</span>
+      </div>
+      <div className="rf-node__meta">
+        PID {data.pid} · Mem {data.mem}
+      </div>
+    </div>
+  );
+});
+
+const NODE_TYPES = {
+  agent: AgentNode,
+  proxy: ProxyRouteNode,
+  upstream: UpstreamNode,
+  sandbox: SandboxNode,
+};
+
+function FitViewSync({ fitKey }) {
+  const { fitView } = useReactFlow();
+  const prevKeyRef = useRef("");
+
+  useEffect(() => {
+    if (prevKeyRef.current === fitKey) return;
+    prevKeyRef.current = fitKey;
+    const id = window.requestAnimationFrame(() => {
+      void fitView({ padding: 0.18, duration: 200 });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [fitKey, fitView]);
+
+  return null;
+}
 
 export const TopologyGraph = React.memo(function TopologyGraph() {
   const store = useAegisStore();
@@ -30,8 +163,6 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
   const { desiredState, activeTTLs, injectChaos, clearChaos, upsertRoute, deleteRoute, busy, error } =
     useChaosActions(nodeId);
 
-  // Sample live counters (flows, routeStats, sandboxes, RSS) at 1Hz so ReactFlow stays 60fps smooth
-  // while chaos/desired-state changes remain instantaneous.
   const [liveSnap, setLiveSnap] = useState(() => {
     const s = store.getSnapshot();
     const id = s.selectedNodeId;
@@ -62,6 +193,7 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
 
   const [selectedRouteId, setSelectedRouteId] = useState(null);
   const [showNewRoute, setShowNewRoute] = useState(false);
+  const [localError, setLocalError] = useState(undefined);
 
   const [latencyMs, setLatencyMs] = useState("250");
   const [jitterMs, setJitterMs] = useState("40");
@@ -101,7 +233,6 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
     return Array.from(map.values());
   }, [desiredState, routeStats]);
 
-  // Auto-select first route if current selection disappears
   useEffect(() => {
     if (selectedRouteId && !routes.some((r) => r.routeId === selectedRouteId)) {
       setSelectedRouteId(null);
@@ -110,9 +241,9 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
 
   const selectedRoute = routes.find((r) => r.routeId === selectedRouteId);
 
-  useEffect(() => {
-    if (!selectedRoute) return;
-    const c = selectedRoute.chaos;
+  const loadFormFromRoute = useCallback((route) => {
+    if (!route) return;
+    const c = route.chaos;
     setLatencyMs(String(c?.latency?.delayMs ?? 250));
     setJitterMs(String(c?.latency?.jitterMs ?? 40));
     setLatencyProb(String(c?.latency?.probability ?? (c?.enabled ? 0 : 1.0)));
@@ -122,7 +253,23 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
     setHttpProb(String(c?.httpFault?.probability ?? 0));
     setHttpPathPrefix(c?.httpFault?.matchPathPrefix ?? "");
     setThrottleBps(String(c?.throttle?.bytesPerSec ?? "0"));
-  }, [selectedRoute]);
+    setLocalError(undefined);
+  }, []);
+
+  // Only populate drawer inputs when the selected route ID changes (never overwrite live typing on 1s polls).
+  const loadedRouteRef = useRef(null);
+  useEffect(() => {
+    if (!selectedRouteId) {
+      loadedRouteRef.current = null;
+      return;
+    }
+    const key = `${nodeId ?? ""}:${selectedRouteId}`;
+    if (loadedRouteRef.current === key) return;
+    if (selectedRoute) {
+      loadedRouteRef.current = key;
+      loadFormFromRoute(selectedRoute);
+    }
+  }, [nodeId, selectedRouteId, selectedRoute, loadFormFromRoute]);
 
   const statsByRoute = useMemo(() => new Map(routeStats.map((s) => [s.routeId, s])), [routeStats]);
   const ttlByRoute = useMemo(() => new Map(activeTTLs.map((t) => [t.route_id, t])), [activeTTLs]);
@@ -131,30 +278,22 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
     const outNodes = [];
     const outEdges = [];
 
-    const agentLabel = nodeId
-      ? `aegisd (${frame?.hostname || nodeId})\nRSS: ${formatBytes(frame?.agentHealth?.rssBytes)}`
-      : "No active node";
+    const agentY = routes.length > 1 ? Math.max(80, ((routes.length - 1) * 144) / 2) : 120;
 
     outNodes.push({
       id: "agent-hub",
-      position: { x: 40, y: 160 },
-      data: { label: agentLabel },
-      style: {
-        background: "#161F1C",
-        color: "#F4F3EB",
-        border: "2px solid #68F12B",
-        borderRadius: 10,
-        padding: 12,
-        fontFamily: "var(--font-mono)",
-        fontSize: 12,
-        fontWeight: 600,
-        whiteSpace: "pre-line",
-        width: 210,
+      type: "agent",
+      position: { x: 32, y: agentY },
+      data: {
+        hostname: frame?.hostname || nodeId || "none",
+        rss: formatBytes(frame?.agentHealth?.rssBytes),
+        routeCount: routes.length,
+        sandboxCount: sandboxes.length,
       },
     });
 
     routes.forEach((r, idx) => {
-      const y = 36 + idx * 136;
+      const y = 32 + idx * 144;
       const rs = statsByRoute.get(r.routeId);
       const ttl = ttlByRoute.get(r.routeId);
       const rps = computeRouteRps(flows, r.routeId);
@@ -172,7 +311,7 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
         faultBadges.push(r.chaos.drop.resetConnection ? "TCP RST" : "DROP");
       }
       if (chaosOn && r.chaos?.throttle && Number(r.chaos.throttle.bytesPerSec) > 0) {
-        faultBadges.push(`THROTTLE ${formatBytes(r.chaos.throttle.bytesPerSec)}/s`);
+        faultBadges.push(`CAP ${formatBytes(r.chaos.throttle.bytesPerSec)}/s`);
       }
 
       const proxyNodeId = `proxy-${r.routeId}`;
@@ -181,42 +320,30 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
 
       outNodes.push({
         id: proxyNodeId,
+        type: "proxy",
         position: { x: 330, y },
         data: {
-          label: `${r.routeId} [${protocolText(r.protocol)}]\n${r.listenAddr}\n${
-            faultBadges.length > 0 ? `FAULT: ${faultBadges.join(" | ")}` : "HEALTHY"
-          }${ttl ? ` (${Math.ceil(ttl.remaining_ms / 1000)}s)` : ""}`,
-        },
-        style: {
-          background: chaosOn ? "#2B1416" : "#161F1C",
-          color: "#F4F3EB",
-          border: `${isSelected ? 3 : 2}px solid ${chaosOn ? "#E5484D" : "#68F12B"}`,
-          borderRadius: 10,
-          padding: 12,
-          fontFamily: "var(--font-mono)",
-          fontSize: 11,
-          whiteSpace: "pre-line",
-          width: 236,
-          cursor: "pointer",
+          routeId: r.routeId,
+          protocol: protocolText(r.protocol),
+          listenAddr: r.listenAddr,
+          rps: rps.toFixed(1),
+          p95: p95 > 0 ? formatDurationNs(p95) : "-",
+          chaosOn,
+          isSelected,
+          faultBadges,
+          ttlLabel: ttl ? formatRemainingTtl(ttl.remaining_ms) : "",
         },
       });
 
       outNodes.push({
         id: upstreamNodeId,
-        position: { x: 660, y },
+        type: "upstream",
+        position: { x: 675, y },
         data: {
-          label: `Upstream\n${r.upstreamAddr}\nReqs: ${rs?.totalRequests ?? "0"} | Drops: ${rs?.droppedConnections ?? "0"}`,
-        },
-        style: {
-          background: "#121917",
-          color: "#C4CFC8",
-          border: "1.5px solid #35453F",
-          borderRadius: 10,
-          padding: 12,
-          fontFamily: "var(--font-mono)",
-          fontSize: 11,
-          whiteSpace: "pre-line",
-          width: 196,
+          upstreamAddr: r.upstreamAddr,
+          totalRequests: rs?.totalRequests ?? "0",
+          faultsInjected: rs?.faultsInjected ?? "0",
+          droppedConnections: rs?.droppedConnections ?? "0",
         },
       });
 
@@ -232,49 +359,47 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
         id: `e-route-${r.routeId}`,
         source: proxyNodeId,
         target: upstreamNodeId,
-        label: `${rps.toFixed(1)} rps | p95 ${p95 > 0 ? formatDurationNs(p95) : "-"}`,
-        labelStyle: { fill: chaosOn ? "#FFB4B7" : "#F4F3EB", fontSize: 11, fontWeight: 600 },
-        labelBgStyle: { fill: chaosOn ? "#6E1A1E" : "#161F1C", fillOpacity: 0.94 },
+        label: `${rps.toFixed(1)} rps · p95 ${p95 > 0 ? formatDurationNs(p95) : "-"}`,
+        labelStyle: { fill: chaosOn ? "#FFB4B7" : "#EDF1EC", fontSize: 11, fontWeight: 600 },
+        labelBgStyle: { fill: chaosOn ? "#5C1518" : "#131D19", fillOpacity: 0.94 },
         style: { stroke: chaosOn ? "#E5484D" : "#68F12B", strokeWidth: 2.4 },
         markerEnd: { type: MarkerType.ArrowClosed, color: chaosOn ? "#E5484D" : "#68F12B" },
         data: { routeId: r.routeId },
       });
     });
 
+    const sbStartY = Math.max(agentY + 120, routes.length * 144 + 28);
     sandboxes.forEach((sb, idx) => {
-      const y = 300 + idx * 102;
+      const y = sbStartY + idx * 92;
       const sbNodeId = `sb-${sb.sandboxId}`;
       outNodes.push({
         id: sbNodeId,
-        position: { x: 40, y },
+        type: "sandbox",
+        position: { x: 330, y },
         data: {
-          label: `Sandbox: ${sb.sandboxId}\nPID ${sb.pid || "-"} | ${formatBytes(sb.memoryCurrentBytes)}`,
-        },
-        style: {
-          background: "#14241A",
-          color: "#D4FCD0",
-          border: "1.5px solid #68F12B",
-          borderRadius: 10,
-          padding: 10,
-          fontFamily: "var(--font-mono)",
-          fontSize: 11,
-          whiteSpace: "pre-line",
-          width: 210,
+          sandboxId: sb.sandboxId,
+          pid: sb.pid || "-",
+          mem: formatBytes(sb.memoryCurrentBytes),
         },
       });
       outEdges.push({
         id: `e-sb-${sb.sandboxId}`,
         source: "agent-hub",
         target: sbNodeId,
-        style: { stroke: "#68F12B", strokeDasharray: "5 4" },
+        style: { stroke: "#68F12B", strokeDasharray: "5 4", strokeWidth: 1.6 },
       });
     });
 
     return { nodes: outNodes, edges: outEdges };
   }, [nodeId, frame, routes, flows, sandboxes, statsByRoute, ttlByRoute, selectedRouteId]);
 
+  const fitKey = `${nodeId ?? ""}:${routes.map((r) => r.routeId).join(",")}:${sandboxes
+    .map((s) => s.sandboxId)
+    .join(",")}`;
+
   const applyPreset = async (preset) => {
     if (!selectedRouteId) return;
+    setLocalError(undefined);
     if (preset === "latency") {
       setLatencyMs("250");
       setJitterMs("40");
@@ -324,6 +449,19 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
         }),
         ttlMs,
       );
+    } else if (preset === "throttle") {
+      setLatencyProb("0");
+      setDropProb("0");
+      setHttpProb("0");
+      setThrottleBps("65536");
+      await injectChaos(
+        selectedRouteId,
+        ChaosPolicy.create({
+          enabled: true,
+          throttle: { bytesPerSec: "65536", burstBytes: "16384" },
+        }),
+        ttlMs,
+      );
     }
   };
 
@@ -341,15 +479,32 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
     const delayVal = parseNum(latencyMs, 0);
     const jitterVal = parseNum(jitterMs, 0);
     const statusVal = parseNum(httpStatus, 503);
-    const anyFault = latP !== 0 || drpP !== 0 || htpP !== 0 || bps !== 0;
 
+    const validationErr = validateChaosInputs({
+      latencyProb: latP,
+      delayMs: delayVal,
+      jitterMs: jitterVal,
+      dropProb: drpP,
+      httpProb: htpP,
+      httpStatus: statusVal,
+      throttleBps: bps,
+    });
+    if (validationErr) {
+      setLocalError(validationErr);
+      return;
+    }
+
+    setLocalError(undefined);
+    const anyFault = latP > 0 || drpP > 0 || htpP > 0 || bps > 0;
     const policy = ChaosPolicy.create({
       enabled: anyFault,
       latency:
-        latP !== 0 ? { probability: latP, delayMs: delayVal, jitterMs: jitterVal } : undefined,
-      drop: drpP !== 0 ? { probability: drpP, resetConnection: resetConn } : undefined,
+        latP > 0
+          ? { probability: latP, delayMs: Math.round(delayVal), jitterMs: Math.round(jitterVal) }
+          : undefined,
+      drop: drpP > 0 ? { probability: drpP, resetConnection: resetConn } : undefined,
       httpFault:
-        htpP !== 0
+        htpP > 0
           ? {
               probability: htpP,
               statusCode: statusVal,
@@ -359,17 +514,37 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
             }
           : undefined,
       throttle:
-        bps > 0 ? { bytesPerSec: String(bps), burstBytes: String(Math.max(16384, bps)) } : undefined,
+        bps > 0
+          ? {
+              bytesPerSec: String(Math.round(bps)),
+              burstBytes: String(Math.max(16384, Math.round(bps))),
+            }
+          : undefined,
     });
     await injectChaos(selectedRouteId, policy, ttlMs);
   };
 
   const handleCreateRoute = async (e) => {
     e.preventDefault();
-    if (!newRouteId.trim()) return;
+    const id = newRouteId.trim();
+    if (!id) {
+      setLocalError("Route ID is required.");
+      return;
+    }
+    const listenErr = validateHostPort("Listen address", newListen);
+    if (listenErr) {
+      setLocalError(listenErr);
+      return;
+    }
+    const upstreamErr = validateHostPort("Upstream address", newUpstream);
+    if (upstreamErr) {
+      setLocalError(upstreamErr);
+      return;
+    }
+    setLocalError(undefined);
     const res = await upsertRoute(
       ProxyRouteConfig.create({
-        routeId: newRouteId.trim(),
+        routeId: id,
         listenAddr: newListen.trim(),
         upstreamAddr: newUpstream.trim(),
         protocol: newProto,
@@ -379,17 +554,28 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
       0,
     );
     if (res) {
-      setSelectedRouteId(newRouteId.trim());
+      setSelectedRouteId(id);
       setShowNewRoute(false);
     }
   };
+
+  const handleDeleteRoute = async () => {
+    if (!selectedRouteId) return;
+    setLocalError(undefined);
+    const res = await deleteRoute(selectedRouteId);
+    if (res) {
+      setSelectedRouteId(null);
+    }
+  };
+
+  const displayError = localError || error;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className="table-toolbar" style={{ marginBottom: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <strong>Service &amp; Chaos Proxy Topology</strong>
-          <span className="pill info">Click any route node or edge to inject faults</span>
+          <strong>Active Routes ({routes.length})</strong>
+          <span className="pill info">Click any route card or edge to inject chaos</span>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {routes.length > 0 && !selectedRouteId && (
@@ -397,7 +583,14 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
               Inspect {routes[0].routeId}
             </button>
           )}
-          <button type="button" className="primary" onClick={() => setShowNewRoute((v) => !v)}>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              setLocalError(undefined);
+              setShowNewRoute((v) => !v);
+            }}
+          >
             {showNewRoute ? "Close Route Form" : "+ Add Proxy Route"}
           </button>
         </div>
@@ -406,31 +599,50 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
       {showNewRoute && (
         <form onSubmit={handleCreateRoute} className="card form-grid">
           <div className="form-field">
-            <label>Route ID</label>
-            <input value={newRouteId} onChange={(e) => setNewRouteId(e.target.value)} required />
+            <label htmlFor="new-route-id">Route ID</label>
+            <input
+              id="new-route-id"
+              value={newRouteId}
+              onChange={(e) => setNewRouteId(e.target.value)}
+              required
+            />
           </div>
           <div className="form-field">
-            <label>Protocol</label>
-            <select value={newProto} onChange={(e) => setNewProto(Number(e.target.value))}>
+            <label htmlFor="new-route-proto">Protocol</label>
+            <select
+              id="new-route-proto"
+              value={newProto}
+              onChange={(e) => setNewProto(Number(e.target.value))}
+            >
               <option value={ProxyProtocol.PROXY_PROTOCOL_HTTP}>L7 HTTP</option>
               <option value={ProxyProtocol.PROXY_PROTOCOL_TCP}>L4 TCP</option>
             </select>
           </div>
           <div className="form-field">
-            <label>Listen Addr</label>
-            <input value={newListen} onChange={(e) => setNewListen(e.target.value)} required />
+            <label htmlFor="new-route-listen">Listen Address (host:port)</label>
+            <input
+              id="new-route-listen"
+              value={newListen}
+              onChange={(e) => setNewListen(e.target.value)}
+              required
+            />
           </div>
           <div className="form-field">
-            <label>Upstream Addr</label>
-            <input value={newUpstream} onChange={(e) => setNewUpstream(e.target.value)} required />
+            <label htmlFor="new-route-upstream">Upstream Address (host:port)</label>
+            <input
+              id="new-route-upstream"
+              value={newUpstream}
+              onChange={(e) => setNewUpstream(e.target.value)}
+              required
+            />
           </div>
           <div style={{ gridColumn: "1 / -1", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <button type="submit" className="primary" disabled={!nodeId || busy}>
-              Create Proxy Route
+              {busy ? "Creating..." : "Create Proxy Route"}
             </button>
-            {error && (
+            {displayError && (
               <div className="form-error-banner" role="alert">
-                {error}
+                {displayError}
               </div>
             )}
           </div>
@@ -441,6 +653,7 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
         <ReactFlow
           nodes={nodes}
           edges={edges}
+          nodeTypes={NODE_TYPES}
           fitView
           onNodeClick={(_ev, node) => {
             if (node.id.startsWith("proxy-")) {
@@ -452,115 +665,158 @@ export const TopologyGraph = React.memo(function TopologyGraph() {
             if (rid) setSelectedRouteId(rid);
           }}
         >
-          <Background color="#23302B" gap={24} />
+          <FitViewSync fitKey={fitKey} />
+          <Background color="#22302A" gap={24} />
           <Controls />
         </ReactFlow>
 
         {selectedRouteId && (
           <form className="chaos-drawer" onSubmit={handleApplyChaos}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
               <strong style={{ fontFamily: "var(--font-display)", fontSize: 16 }}>
                 CHAOS // {selectedRouteId}
               </strong>
-              <button type="button" onClick={() => setSelectedRouteId(null)} aria-label="Close chaos drawer">
-                ✕
-              </button>
+              <div style={{ display: "flex", gap: 6 }}>
+                {selectedRoute && (
+                  <button
+                    type="button"
+                    onClick={() => loadFormFromRoute(selectedRoute)}
+                    title="Reload values from active route policy"
+                  >
+                    Sync
+                  </button>
+                )}
+                <button type="button" onClick={() => setSelectedRouteId(null)} aria-label="Close chaos drawer">
+                  ✕
+                </button>
+              </div>
             </div>
 
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              <button type="button" disabled={busy} onClick={() => void applyPreset("latency")}>
-                +250ms Latency
-              </button>
-              <button type="button" disabled={busy} onClick={() => void applyPreset("http503")}>
-                50% HTTP 503
-              </button>
-              <button type="button" disabled={busy} onClick={() => void applyPreset("rst")}>
-                25% TCP RST
-              </button>
+            <div className="chaos-group">
+              <div className="chaos-group-title">Quick Fault Presets</div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button type="button" disabled={busy} onClick={() => void applyPreset("latency")}>
+                  +250ms Latency
+                </button>
+                <button type="button" disabled={busy} onClick={() => void applyPreset("http503")}>
+                  50% HTTP 503
+                </button>
+                <button type="button" disabled={busy} onClick={() => void applyPreset("rst")}>
+                  25% TCP RST
+                </button>
+                <button type="button" disabled={busy} onClick={() => void applyPreset("throttle")}>
+                  64 KB/s Cap
+                </button>
+              </div>
             </div>
 
-            <div className="form-grid">
-              <div className="form-field">
-                <label>Latency (ms)</label>
-                <input value={latencyMs} onChange={(e) => setLatencyMs(e.target.value)} />
+            <div className="chaos-group">
+              <div className="chaos-group-title">Latency &amp; Jitter</div>
+              <div className="form-grid">
+                <div className="form-field">
+                  <label htmlFor="chaos-delay">Delay (ms)</label>
+                  <input id="chaos-delay" value={latencyMs} onChange={(e) => setLatencyMs(e.target.value)} />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="chaos-jitter">Jitter (ms)</label>
+                  <input id="chaos-jitter" value={jitterMs} onChange={(e) => setJitterMs(e.target.value)} />
+                </div>
+                <div className="form-field" style={{ gridColumn: "1 / -1" }}>
+                  <label htmlFor="chaos-lat-prob">Latency Probability [0 - 1]</label>
+                  <input
+                    id="chaos-lat-prob"
+                    value={latencyProb}
+                    onChange={(e) => setLatencyProb(e.target.value)}
+                  />
+                </div>
               </div>
-              <div className="form-field">
-                <label>Jitter (ms)</label>
-                <input value={jitterMs} onChange={(e) => setJitterMs(e.target.value)} />
+            </div>
+
+            <div className="chaos-group">
+              <div className="chaos-group-title">Packet Drop &amp; HTTP Abort</div>
+              <div className="form-grid">
+                <div className="form-field">
+                  <label htmlFor="chaos-drop-prob">Drop Prob [0 - 1]</label>
+                  <input id="chaos-drop-prob" value={dropProb} onChange={(e) => setDropProb(e.target.value)} />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="chaos-http-status">HTTP Status</label>
+                  <input
+                    id="chaos-http-status"
+                    value={httpStatus}
+                    onChange={(e) => setHttpStatus(e.target.value)}
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="chaos-http-prob">HTTP Abort Prob [0 - 1]</label>
+                  <input id="chaos-http-prob" value={httpProb} onChange={(e) => setHttpProb(e.target.value)} />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="chaos-http-path">Path Prefix</label>
+                  <input
+                    id="chaos-http-path"
+                    value={httpPathPrefix}
+                    placeholder="/api"
+                    onChange={(e) => setHttpPathPrefix(e.target.value)}
+                  />
+                </div>
               </div>
-              <div className="form-field">
-                <label>Latency Prob [0-1]</label>
-                <input value={latencyProb} onChange={(e) => setLatencyProb(e.target.value)} />
-              </div>
-              <div className="form-field">
-                <label>Drop Prob [0-1]</label>
-                <input value={dropProb} onChange={(e) => setDropProb(e.target.value)} />
-              </div>
-              <div className="form-field">
-                <label>HTTP Abort Status</label>
-                <input value={httpStatus} onChange={(e) => setHttpStatus(e.target.value)} />
-              </div>
-              <div className="form-field">
-                <label>HTTP Abort Prob [0-1]</label>
-                <input value={httpProb} onChange={(e) => setHttpProb(e.target.value)} />
-              </div>
-              <div className="form-field">
-                <label>HTTP Path Prefix</label>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
                 <input
-                  value={httpPathPrefix}
-                  placeholder="/api"
-                  onChange={(e) => setHttpPathPrefix(e.target.value)}
+                  type="checkbox"
+                  checked={resetConn}
+                  onChange={(e) => setResetConn(e.target.checked)}
                 />
-              </div>
-              <div className="form-field">
-                <label>Throttle (bytes/sec)</label>
-                <input value={throttleBps} onChange={(e) => setThrottleBps(e.target.value)} />
-              </div>
+                Send TCP RST (SO_LINGER=0) on drop
+              </label>
             </div>
 
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={resetConn}
-                onChange={(e) => setResetConn(e.target.checked)}
-              />
-              TCP RST abort (SO_LINGER=0) on drop
-            </label>
-
-            <div className="form-field">
-              <label>Auto-Revert TTL</label>
-              <select value={ttlMs} onChange={(e) => setTtlMs(Number(e.target.value))}>
-                {TTL_PRESETS.map((p) => (
-                  <option key={p.ms} value={p.ms}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
+            <div className="chaos-group">
+              <div className="chaos-group-title">Bandwidth &amp; Auto-Revert TTL</div>
+              <div className="form-grid">
+                <div className="form-field">
+                  <label htmlFor="chaos-throttle">Throttle (bytes/sec)</label>
+                  <input
+                    id="chaos-throttle"
+                    value={throttleBps}
+                    onChange={(e) => setThrottleBps(e.target.value)}
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="chaos-ttl">Auto-Revert TTL</label>
+                  <select id="chaos-ttl" value={ttlMs} onChange={(e) => setTtlMs(Number(e.target.value))}>
+                    {TTL_PRESETS.map((p) => (
+                      <option key={p.ms} value={p.ms}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
 
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button type="submit" className="primary" disabled={busy}>
-                Apply Chaos
-              </button>
-              <button type="button" disabled={busy} onClick={() => void clearChaos(selectedRouteId)}>
-                Clear Chaos
+                {busy ? "Applying..." : "Apply Chaos"}
               </button>
               <button
                 type="button"
-                className="danger"
                 disabled={busy}
                 onClick={() => {
-                  void deleteRoute(selectedRouteId);
-                  setSelectedRouteId(null);
+                  setLocalError(undefined);
+                  void clearChaos(selectedRouteId);
                 }}
               >
+                Clear Chaos
+              </button>
+              <button type="button" className="danger" disabled={busy} onClick={() => void handleDeleteRoute()}>
                 Delete Route
               </button>
             </div>
 
-            {error && (
+            {displayError && (
               <div className="form-error-banner" role="alert">
-                {error}
+                {displayError}
               </div>
             )}
           </form>

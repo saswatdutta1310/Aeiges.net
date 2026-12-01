@@ -313,31 +313,8 @@ func (s *Server) handleInjectChaos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := reconciler.ValidateChaosPolicy(&chaos); err != nil {
-		writeReconcilerError(w, err)
-		return
-	}
 
-	ds, err := s.reconciler.GetDesiredState(nodeID)
-	if err != nil {
-		writeReconcilerError(w, err)
-		return
-	}
-
-	var target *aegisv1.ProxyRouteConfig
-	for _, rt := range ds.ProxyRoutes {
-		if rt.RouteId == req.RouteID {
-			target = rt
-			break
-		}
-	}
-	if target == nil {
-		writeError(w, http.StatusNotFound, "route not found on node")
-		return
-	}
-	target.Chaos = &chaos
-
-	updated, expiresAtNs, err := s.reconciler.UpsertProxyRoute(nodeID, target, ttl)
+	updated, expiresAtNs, err := s.reconciler.InjectChaos(nodeID, req.RouteID, &chaos, ttl)
 	if err != nil {
 		writeReconcilerError(w, err)
 		return
@@ -463,6 +440,8 @@ func writeReconcilerError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, reconciler.ErrInvalidArgument):
 		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, reconciler.ErrRouteNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, reconciler.ErrNodeNotConnected):
 		writeError(w, http.StatusConflict, err.Error())
 	default:

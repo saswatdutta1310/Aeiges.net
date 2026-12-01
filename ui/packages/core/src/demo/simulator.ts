@@ -84,6 +84,68 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+const MAX_CHAOS_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_ROUTES_PER_NODE = 64;
+
+function validateAddr(field: string, addr: string): void {
+  const trimmed = addr.trim();
+  if (!trimmed) {
+    throw new Error(`Invalid input (HTTP 400): ${field} is required`);
+  }
+  if (addr !== trimmed || /[\s/]/.test(addr)) {
+    throw new Error(`Invalid input (HTTP 400): ${field} "${addr}" is malformed`);
+  }
+  const colonIdx = addr.lastIndexOf(":");
+  if (colonIdx < 0) {
+    throw new Error(`Invalid input (HTTP 400): ${field} "${addr}" must be host:port`);
+  }
+  const host = addr.slice(0, colonIdx);
+  const portStr = addr.slice(colonIdx + 1);
+  if (/[\s/]/.test(host)) {
+    throw new Error(`Invalid input (HTTP 400): ${field} "${addr}" has invalid host`);
+  }
+  const port = Number(portStr);
+  if (!/^\d+$/.test(portStr) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid input (HTTP 400): ${field} "${addr}" port must be between 1 and 65535`);
+  }
+}
+
+function validateChaosPolicyInput(chaos: ChaosPolicy, durationMs: number): void {
+  if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > MAX_CHAOS_TTL_MS) {
+    throw new Error("Invalid input (HTTP 400): chaos ttl must be between 0 and 24h");
+  }
+  if (chaos.latency) {
+    if (!Number.isFinite(chaos.latency.probability) || chaos.latency.probability < 0 || chaos.latency.probability > 1) {
+      throw new Error("Invalid input (HTTP 400): latency.probability must be within [0, 1]");
+    }
+    if (!Number.isFinite(chaos.latency.delayMs) || chaos.latency.delayMs < 0 || chaos.latency.delayMs > 60_000) {
+      throw new Error("Invalid input (HTTP 400): latency.delay_ms must be between 0 and 60000 ms");
+    }
+    if (!Number.isFinite(chaos.latency.jitterMs) || chaos.latency.jitterMs < 0 || chaos.latency.jitterMs > 60_000) {
+      throw new Error("Invalid input (HTTP 400): latency.jitter_ms must be between 0 and 60000 ms");
+    }
+  }
+  if (chaos.drop) {
+    if (!Number.isFinite(chaos.drop.probability) || chaos.drop.probability < 0 || chaos.drop.probability > 1) {
+      throw new Error("Invalid input (HTTP 400): drop.probability must be within [0, 1]");
+    }
+  }
+  if (chaos.httpFault) {
+    if (!Number.isFinite(chaos.httpFault.probability) || chaos.httpFault.probability < 0 || chaos.httpFault.probability > 1) {
+      throw new Error("Invalid input (HTTP 400): http_fault.probability must be within [0, 1]");
+    }
+    if (!Number.isInteger(chaos.httpFault.statusCode) || chaos.httpFault.statusCode < 100 || chaos.httpFault.statusCode > 599) {
+      throw new Error("Invalid input (HTTP 400): http_fault.status_code must be between 100 and 599");
+    }
+  }
+  if (chaos.throttle) {
+    const bps = Number(chaos.throttle.bytesPerSec || "0");
+    if (!Number.isFinite(bps) || bps < 0) {
+      throw new Error("Invalid input (HTTP 400): throttle.bytes_per_sec must be non-negative");
+    }
+  }
+}
+
 function wander(current: number, target: number, stepStd: number, min: number, max: number): number {
   const pull = (target - current) * 0.08;
   const noise = (Math.random() - 0.5) * 2 * stepStd;
@@ -499,36 +561,18 @@ export class DemoTelemetrySource {
       throw new Error(`Unknown demo route: ${routeId}`);
     }
 
-    if (chaos.latency) {
-      if (!Number.isFinite(chaos.latency.probability) || chaos.latency.probability < 0 || chaos.latency.probability > 1) {
-        throw new Error("Invalid input (HTTP 400): latency.probability must be within [0, 1]");
-      }
-      if (chaos.latency.delayMs < 0 || chaos.latency.delayMs > 60_000) {
-        throw new Error("Invalid input (HTTP 400): latency.delay_ms must be between 0 and 60000 ms");
-      }
-      if (chaos.latency.jitterMs < 0 || chaos.latency.jitterMs > 60_000) {
-        throw new Error("Invalid input (HTTP 400): latency.jitter_ms must be between 0 and 60000 ms");
-      }
-    }
-    if (chaos.drop) {
-      if (!Number.isFinite(chaos.drop.probability) || chaos.drop.probability < 0 || chaos.drop.probability > 1) {
-        throw new Error("Invalid input (HTTP 400): drop.probability must be within [0, 1]");
-      }
-    }
-    if (chaos.httpFault) {
-      if (!Number.isFinite(chaos.httpFault.probability) || chaos.httpFault.probability < 0 || chaos.httpFault.probability > 1) {
-        throw new Error("Invalid input (HTTP 400): http_fault.probability must be within [0, 1]");
-      }
-      if (chaos.httpFault.statusCode < 100 || chaos.httpFault.statusCode > 599) {
-        throw new Error("Invalid input (HTTP 400): http_fault.status_code must be between 100 and 599");
-      }
-    }
+    validateChaosPolicyInput(chaos, durationMs);
 
+    const hasTTL = chaos.enabled && durationMs > 0;
+    const expiresAtMs = hasTTL ? nowMs + durationMs : 0;
     route.config = ProxyRouteConfig.create({
       ...route.config,
-      chaos,
+      chaos: ChaosPolicy.create({
+        ...chaos,
+        expiresAtUnixMs: hasTTL ? String(Math.floor(expiresAtMs)) : "0",
+      }),
     });
-    route.chaosExpiresAtMs = chaos.enabled && durationMs > 0 ? nowMs + durationMs : 0;
+    route.chaosExpiresAtMs = expiresAtMs;
     node.generation += 1;
 
     // Emit a short burst of simulated flows immediately so p95 latency & errors reflect the new policy right away.
@@ -555,7 +599,19 @@ export class DemoTelemetrySource {
     if (!node) {
       throw new Error(`Unknown demo node: ${nodeId}`);
     }
+    if (!routeCfg.routeId.trim()) {
+      throw new Error("Invalid input (HTTP 400): route.route_id is required");
+    }
+    validateAddr("listen_addr", routeCfg.listenAddr);
+    validateAddr("upstream_addr", routeCfg.upstreamAddr);
+    if (routeCfg.chaos) {
+      validateChaosPolicyInput(routeCfg.chaos, ttlMs);
+    }
+
     const existing = node.routes.get(routeCfg.routeId);
+    if (!existing && node.routes.size >= MAX_ROUTES_PER_NODE) {
+      throw new Error(`Invalid input (HTTP 400): node ${nodeId} exceeds maximum ${MAX_ROUTES_PER_NODE} routes`);
+    }
     const chaosExpiresAtMs = routeCfg.chaos?.enabled && ttlMs > 0 ? nowMs + ttlMs : 0;
     if (existing) {
       existing.config = ProxyRouteConfig.create(routeCfg);
@@ -602,6 +658,12 @@ export class DemoTelemetrySource {
     const node = this.nodes.get(nodeId);
     if (!node) {
       throw new Error(`Unknown demo node: ${nodeId}`);
+    }
+    if (!spec.sandboxId.trim()) {
+      throw new Error("Invalid input (HTTP 400): sandbox_id is required");
+    }
+    if (!spec.command.trim()) {
+      throw new Error("Invalid input (HTTP 400): command is required");
     }
     const memLimit = Number(spec.cgroupLimits?.memoryMaxBytes || "67108864") || 67_108_864;
     const existing = node.sandboxes.get(spec.sandboxId);

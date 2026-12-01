@@ -65,6 +65,8 @@ export class AegisTelemetryStore {
   private demoExpiryTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<() => void>();
   private started = false;
+  private lastDemoNodesSyncMs = 0;
+  private lastDemoTtlSyncMs = 0;
 
   private state: AegisStoreSnapshot = {
     isDemoMode: false,
@@ -582,20 +584,52 @@ export class AegisTelemetryStore {
       selectedNodeId = selectedNodeId ?? nodeId;
     }
 
+    const nowMs = Date.now();
+    const prevNodes = this.state.nodes;
+    const nodesStructChanged =
+      prevNodes.length !== batch.nodes.length ||
+      batch.nodes.some((n, idx) => {
+        const p = prevNodes[idx];
+        return (
+          !p ||
+          p.nodeId !== n.nodeId ||
+          p.connected !== n.connected ||
+          p.appliedGeneration !== n.appliedGeneration ||
+          p.activeRoutes !== n.activeRoutes ||
+          p.activeSandboxes !== n.activeSandboxes
+        );
+      });
+    const nextNodes =
+      nodesStructChanged || nowMs - this.lastDemoNodesSyncMs >= 1000
+        ? ((this.lastDemoNodesSyncMs = nowMs), batch.nodes)
+        : prevNodes;
+
+    const prevTTLs = this.state.activeChaosTTLs;
+    let nextTTLs = prevTTLs;
+    if (batch.activeChaosTTLs.length === 0) {
+      nextTTLs = prevTTLs.length === 0 ? prevTTLs : EMPTY_TTLS;
+    } else {
+      const ttlSetChanged =
+        prevTTLs.length !== batch.activeChaosTTLs.length ||
+        batch.activeChaosTTLs.some((t, idx) => {
+          const p = prevTTLs[idx];
+          return !p || p.node_id !== t.node_id || p.route_id !== t.route_id;
+        });
+      if (ttlSetChanged || batch.ttlExpired || nowMs - this.lastDemoTtlSyncMs >= 1000) {
+        this.lastDemoTtlSyncMs = nowMs;
+        nextTTLs = batch.activeChaosTTLs;
+      }
+    }
+
     this.state = {
       ...this.state,
       selectedNodeId,
-      nodes: batch.nodes,
+      nodes: nextNodes,
       framesByNode,
       ringsByNode,
       flowsByNode,
       desiredByNode: batch.desiredByNode,
-      activeChaosTTLs:
-        batch.activeChaosTTLs.length === 0 && this.state.activeChaosTTLs.length === 0
-          ? this.state.activeChaosTTLs
-          : batch.activeChaosTTLs.length === 0
-            ? EMPTY_TTLS
-            : batch.activeChaosTTLs,
+      activeChaosTTLs: nextTTLs,
       version: this.state.version + 1,
     };
 

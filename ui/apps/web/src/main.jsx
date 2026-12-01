@@ -79,24 +79,28 @@ function resolveRuntimeConfig() {
     demo = false;
   }
 
+  const envHubUrl = (import.meta.env.VITE_AEGIS_HUB_URL || "").trim();
+  const envWsUrl = (import.meta.env.VITE_AEGIS_WS_URL || "").trim();
+  const envToken = (import.meta.env.VITE_AEGIS_AUTH_TOKEN || "").trim();
+
   const hubUrl =
     (queryHub && queryHub !== "reset" && queryHub !== "local" ? queryHub : null) ??
-    storedHub ??
-    runtimeCfg.hubUrl ??
-    import.meta.env.VITE_AEGIS_HUB_URL ??
+    (storedHub || null) ??
+    (runtimeCfg.hubUrl || null) ??
+    (envHubUrl || null) ??
     window.location.origin;
 
   const wsUrl =
-    queryWs ??
-    storedWs ??
-    runtimeCfg.wsUrl ??
-    import.meta.env.VITE_AEGIS_WS_URL ??
+    (queryWs || null) ??
+    (storedWs || null) ??
+    (runtimeCfg.wsUrl || null) ??
+    (envWsUrl || null) ??
     deriveWsFromHttp(hubUrl);
 
   const authToken =
     storedToken ??
     runtimeCfg.authToken ??
-    import.meta.env.VITE_AEGIS_AUTH_TOKEN ??
+    envToken ??
     "";
 
   return { hubUrl, wsUrl, authToken, demo };

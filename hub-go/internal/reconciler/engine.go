@@ -24,6 +24,7 @@ const (
 var (
 	ErrNodeNotConnected = errors.New("reconciler: agent node is not connected")
 	ErrInvalidArgument  = errors.New("reconciler: invalid argument")
+	ErrRouteNotFound    = errors.New("reconciler: route not found")
 )
 
 // StateStore abstracts persistence for DesiredState snapshots.
@@ -84,15 +85,48 @@ func NewEngine(st StateStore, logger *slog.Logger) (*Engine, error) {
 				continue
 			}
 			cloned := proto.Clone(ds).(*aegisv1.DesiredState)
-			if _, err := CanonicalizeAndHash(cloned); err != nil {
+			now := time.Now()
+			expiredAny := false
+			var reschedule []struct {
+				routeID   string
+				expiresAt time.Time
+			}
+			for _, r := range cloned.ProxyRoutes {
+				if r != nil && r.Chaos != nil && r.Chaos.Enabled && r.Chaos.ExpiresAtUnixMs > 0 {
+					expiresAt := time.UnixMilli(int64(r.Chaos.ExpiresAtUnixMs))
+					if !expiresAt.After(now) {
+						r.Chaos = &aegisv1.ChaosPolicy{Enabled: false}
+						expiredAny = true
+					} else {
+						reschedule = append(reschedule, struct {
+							routeID   string
+							expiresAt time.Time
+						}{routeID: r.RouteId, expiresAt: expiresAt})
+					}
+				}
+			}
+
+			oldHash := cloned.ConfigHash
+			newHash, err := CanonicalizeAndHash(cloned)
+			if err != nil {
 				return nil, fmt.Errorf("canonicalize loaded state for %s: %w", ds.NodeId, err)
 			}
+			if expiredAny && newHash != oldHash {
+				cloned.Generation++
+				if err := st.SaveDesiredState(cloned); err != nil {
+					return nil, fmt.Errorf("persist expired chaos state for %s: %w", ds.NodeId, err)
+				}
+			}
+
 			eng.nodes[ds.NodeId] = &nodeEntry{
 				desired: cloned,
 				summary: &aegisv1.NodeSummary{
 					NodeId:            ds.NodeId,
 					DesiredGeneration: cloned.Generation,
 				},
+			}
+			for _, item := range reschedule {
+				eng.ttlMgr.ScheduleAt(ds.NodeId, item.routeID, item.expiresAt, eng.expireChaos)
 			}
 		}
 	}
@@ -302,19 +336,29 @@ func (e *Engine) UpdateFromTelemetry(frame *aegisv1.TelemetryFrame) {
 	}
 }
 
-// GetDesiredState returns a cloned DesiredState snapshot for nodeID.
+// GetDesiredState returns a cloned DesiredState snapshot for nodeID without registering phantom nodes.
 func (e *Engine) GetDesiredState(nodeID string) (*aegisv1.DesiredState, error) {
 	if nodeID == "" {
 		return nil, fmt.Errorf("%w: empty node_id", ErrInvalidArgument)
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.mu.RLock()
+	entry, ok := e.nodes[nodeID]
+	if ok {
+		snap := proto.Clone(entry.desired).(*aegisv1.DesiredState)
+		e.mu.RUnlock()
+		return snap, nil
+	}
+	e.mu.RUnlock()
 
-	entry, err := e.getOrCreateEntryLocked(nodeID)
-	if err != nil {
+	ds := &aegisv1.DesiredState{
+		NodeId:              nodeID,
+		Generation:          0,
+		TelemetryIntervalMs: defaultTelemetryIntervalMs,
+	}
+	if _, err := CanonicalizeAndHash(ds); err != nil {
 		return nil, err
 	}
-	return proto.Clone(entry.desired).(*aegisv1.DesiredState), nil
+	return ds, nil
 }
 
 // SuggestedIntervalMs returns the configured telemetry interval for nodeID (0 if default/unset).
@@ -357,9 +401,10 @@ func (e *Engine) UpsertProxyRoute(nodeID string, route *aegisv1.ProxyRouteConfig
 	}
 
 	e.mu.Lock()
-	entry, err := e.getOrCreateEntryLocked(nodeID)
+	defer e.mu.Unlock()
+
+	entry, created, err := e.getOrCreateEntryForWriteLocked(nodeID)
 	if err != nil {
-		e.mu.Unlock()
 		return nil, 0, err
 	}
 
@@ -373,28 +418,25 @@ func (e *Engine) UpsertProxyRoute(nodeID string, route *aegisv1.ProxyRouteConfig
 		clonedRoute.Chaos.ExpiresAtUnixMs = 0
 	}
 
-	replaced := false
-	for i, existing := range entry.desired.ProxyRoutes {
-		if existing.RouteId == clonedRoute.RouteId {
-			entry.desired.ProxyRoutes[i] = clonedRoute
-			replaced = true
-			break
+	err = e.applyAndCommitLocked(entry, func(next *aegisv1.DesiredState) error {
+		for i, existing := range next.ProxyRoutes {
+			if existing.RouteId == clonedRoute.RouteId {
+				next.ProxyRoutes[i] = clonedRoute
+				return nil
+			}
 		}
-	}
-	if !replaced {
-		if len(entry.desired.ProxyRoutes) >= MaxRoutesPerNode {
-			e.mu.Unlock()
-			return nil, 0, fmt.Errorf("%w: node %s exceeds maximum %d routes", ErrInvalidArgument, nodeID, MaxRoutesPerNode)
+		if len(next.ProxyRoutes) >= MaxRoutesPerNode {
+			return fmt.Errorf("%w: node %s exceeds maximum %d routes", ErrInvalidArgument, nodeID, MaxRoutesPerNode)
 		}
-		entry.desired.ProxyRoutes = append(entry.desired.ProxyRoutes, clonedRoute)
-	}
-
-	if err := e.commitDesiredLocked(entry); err != nil {
-		e.mu.Unlock()
+		next.ProxyRoutes = append(next.ProxyRoutes, clonedRoute)
+		return nil
+	})
+	if err != nil {
+		if created {
+			delete(e.nodes, nodeID)
+		}
 		return nil, 0, err
 	}
-	snap := proto.Clone(entry.desired).(*aegisv1.DesiredState)
-	e.mu.Unlock()
 
 	var expiresAtNs uint64
 	if hasTTL {
@@ -402,7 +444,64 @@ func (e *Engine) UpsertProxyRoute(nodeID string, route *aegisv1.ProxyRouteConfig
 	} else {
 		e.ttlMgr.Cancel(nodeID, clonedRoute.RouteId)
 	}
-	return snap, expiresAtNs, nil
+	return proto.Clone(entry.desired).(*aegisv1.DesiredState), expiresAtNs, nil
+}
+
+// InjectChaos atomically updates the ChaosPolicy on an existing proxy route under Engine.mu.
+func (e *Engine) InjectChaos(nodeID, routeID string, chaos *aegisv1.ChaosPolicy, chaosTTL time.Duration) (*aegisv1.DesiredState, uint64, error) {
+	if nodeID == "" || routeID == "" {
+		return nil, 0, fmt.Errorf("%w: node_id and route_id are required", ErrInvalidArgument)
+	}
+	if err := ValidateChaosPolicy(chaos); err != nil {
+		return nil, 0, err
+	}
+	if err := ValidateChaosTTL(chaosTTL); err != nil {
+		return nil, 0, err
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	entry, ok := e.nodes[nodeID]
+	if !ok {
+		return nil, 0, ErrRouteNotFound
+	}
+
+	var clonedChaos *aegisv1.ChaosPolicy
+	if chaos != nil {
+		clonedChaos = proto.Clone(chaos).(*aegisv1.ChaosPolicy)
+	} else {
+		clonedChaos = &aegisv1.ChaosPolicy{}
+	}
+	hasTTL := chaosTTL > 0 && clonedChaos.Enabled
+	var expiresAt time.Time
+	if hasTTL {
+		expiresAt = time.Now().Add(chaosTTL)
+		clonedChaos.ExpiresAtUnixMs = uint64(expiresAt.UnixMilli())
+	} else {
+		clonedChaos.ExpiresAtUnixMs = 0
+	}
+
+	err := e.applyAndCommitLocked(entry, func(next *aegisv1.DesiredState) error {
+		for _, rt := range next.ProxyRoutes {
+			if rt.RouteId == routeID {
+				rt.Chaos = clonedChaos
+				return nil
+			}
+		}
+		return ErrRouteNotFound
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var expiresAtNs uint64
+	if hasTTL {
+		expiresAtNs = e.ttlMgr.ScheduleAt(nodeID, routeID, expiresAt, e.expireChaos)
+	} else {
+		e.ttlMgr.Cancel(nodeID, routeID)
+	}
+	return proto.Clone(entry.desired).(*aegisv1.DesiredState), expiresAtNs, nil
 }
 
 // DeleteProxyRoute removes a proxy route from nodeID's desired state.
@@ -411,27 +510,32 @@ func (e *Engine) DeleteProxyRoute(nodeID, routeID string) (*aegisv1.DesiredState
 		return nil, fmt.Errorf("%w: node_id and route_id are required", ErrInvalidArgument)
 	}
 
-	e.ttlMgr.Cancel(nodeID, routeID)
-
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	entry, err := e.getOrCreateEntryLocked(nodeID)
+	entry, created, err := e.getOrCreateEntryForWriteLocked(nodeID)
 	if err != nil {
 		return nil, err
 	}
 
-	filtered := entry.desired.ProxyRoutes[:0]
-	for _, r := range entry.desired.ProxyRoutes {
-		if r.RouteId != routeID {
-			filtered = append(filtered, r)
+	err = e.applyAndCommitLocked(entry, func(next *aegisv1.DesiredState) error {
+		filtered := next.ProxyRoutes[:0]
+		for _, r := range next.ProxyRoutes {
+			if r.RouteId != routeID {
+				filtered = append(filtered, r)
+			}
 		}
-	}
-	entry.desired.ProxyRoutes = filtered
-
-	if err := e.commitDesiredLocked(entry); err != nil {
+		next.ProxyRoutes = filtered
+		return nil
+	})
+	if err != nil {
+		if created {
+			delete(e.nodes, nodeID)
+		}
 		return nil, err
 	}
+
+	e.ttlMgr.Cancel(nodeID, routeID)
 	return proto.Clone(entry.desired).(*aegisv1.DesiredState), nil
 }
 
@@ -444,25 +548,26 @@ func (e *Engine) UpsertSandbox(nodeID string, sb *aegisv1.SandboxSpec) (*aegisv1
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	entry, err := e.getOrCreateEntryLocked(nodeID)
+	entry, created, err := e.getOrCreateEntryForWriteLocked(nodeID)
 	if err != nil {
 		return nil, err
 	}
 
 	clonedSb := proto.Clone(sb).(*aegisv1.SandboxSpec)
-	replaced := false
-	for i, existing := range entry.desired.Sandboxes {
-		if existing.SandboxId == clonedSb.SandboxId {
-			entry.desired.Sandboxes[i] = clonedSb
-			replaced = true
-			break
+	err = e.applyAndCommitLocked(entry, func(next *aegisv1.DesiredState) error {
+		for i, existing := range next.Sandboxes {
+			if existing.SandboxId == clonedSb.SandboxId {
+				next.Sandboxes[i] = clonedSb
+				return nil
+			}
 		}
-	}
-	if !replaced {
-		entry.desired.Sandboxes = append(entry.desired.Sandboxes, clonedSb)
-	}
-
-	if err := e.commitDesiredLocked(entry); err != nil {
+		next.Sandboxes = append(next.Sandboxes, clonedSb)
+		return nil
+	})
+	if err != nil {
+		if created {
+			delete(e.nodes, nodeID)
+		}
 		return nil, err
 	}
 	return proto.Clone(entry.desired).(*aegisv1.DesiredState), nil
@@ -477,20 +582,25 @@ func (e *Engine) DeleteSandbox(nodeID, sandboxID string) (*aegisv1.DesiredState,
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	entry, err := e.getOrCreateEntryLocked(nodeID)
+	entry, created, err := e.getOrCreateEntryForWriteLocked(nodeID)
 	if err != nil {
 		return nil, err
 	}
 
-	filtered := entry.desired.Sandboxes[:0]
-	for _, sb := range entry.desired.Sandboxes {
-		if sb.SandboxId != sandboxID {
-			filtered = append(filtered, sb)
+	err = e.applyAndCommitLocked(entry, func(next *aegisv1.DesiredState) error {
+		filtered := next.Sandboxes[:0]
+		for _, sb := range next.Sandboxes {
+			if sb.SandboxId != sandboxID {
+				filtered = append(filtered, sb)
+			}
 		}
-	}
-	entry.desired.Sandboxes = filtered
-
-	if err := e.commitDesiredLocked(entry); err != nil {
+		next.Sandboxes = filtered
+		return nil
+	})
+	if err != nil {
+		if created {
+			delete(e.nodes, nodeID)
+		}
 		return nil, err
 	}
 	return proto.Clone(entry.desired).(*aegisv1.DesiredState), nil
@@ -547,17 +657,20 @@ func (e *Engine) expireChaos(nodeID, routeID string) {
 		return
 	}
 	changed := false
-	for _, r := range entry.desired.ProxyRoutes {
-		if r.RouteId == routeID && r.Chaos != nil && r.Chaos.Enabled {
-			r.Chaos = &aegisv1.ChaosPolicy{Enabled: false}
-			changed = true
-			break
+	err := e.applyAndCommitLocked(entry, func(next *aegisv1.DesiredState) error {
+		for _, r := range next.ProxyRoutes {
+			if r.RouteId == routeID && r.Chaos != nil && r.Chaos.Enabled {
+				r.Chaos = &aegisv1.ChaosPolicy{Enabled: false}
+				changed = true
+				break
+			}
 		}
-	}
+		return nil
+	})
 	if !changed {
 		return
 	}
-	if err := e.commitDesiredLocked(entry); err != nil {
+	if err != nil {
 		e.logger.Error("failed to revert expired chaos rule",
 			"node_id", nodeID,
 			"route_id", routeID,
@@ -572,9 +685,25 @@ func (e *Engine) expireChaos(nodeID, routeID string) {
 	}
 }
 
-func (e *Engine) commitDesiredLocked(entry *nodeEntry) error {
+func (e *Engine) getOrCreateEntryForWriteLocked(nodeID string) (*nodeEntry, bool, error) {
+	if entry, ok := e.nodes[nodeID]; ok {
+		return entry, false, nil
+	}
+	entry, err := e.getOrCreateEntryLocked(nodeID)
+	if err != nil {
+		return nil, false, err
+	}
+	return entry, true, nil
+}
+
+func (e *Engine) applyAndCommitLocked(entry *nodeEntry, mutate func(ds *aegisv1.DesiredState) error) error {
+	next := proto.Clone(entry.desired).(*aegisv1.DesiredState)
+	if err := mutate(next); err != nil {
+		return err
+	}
+
 	oldHash := entry.desired.ConfigHash
-	newHash, err := CanonicalizeAndHash(entry.desired)
+	newHash, err := CanonicalizeAndHash(next)
 	if err != nil {
 		return err
 	}
@@ -583,15 +712,15 @@ func (e *Engine) commitDesiredLocked(entry *nodeEntry) error {
 		return nil
 	}
 
-	entry.desired.Generation++
-	entry.summary.DesiredGeneration = entry.desired.Generation
-
+	next.Generation++
 	if e.store != nil {
-		if err := e.store.SaveDesiredState(entry.desired); err != nil {
+		if err := e.store.SaveDesiredState(next); err != nil {
 			return fmt.Errorf("persist desired state: %w", err)
 		}
 	}
 
+	entry.desired = next
+	entry.summary.DesiredGeneration = next.Generation
 	e.enqueueApplyStateLocked(entry)
 	return nil
 }

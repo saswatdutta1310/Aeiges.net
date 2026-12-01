@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"strings"
+	"net/url"
 )
 
 const (
@@ -18,7 +18,7 @@ const (
 var ErrInvalidKey = errors.New("store: invalid key format")
 
 func sanitizeSegment(s string) string {
-	return strings.ReplaceAll(s, "/", "_")
+	return url.PathEscape(s)
 }
 
 // FlowKey encodes a flow key as `flow/<node>/<unix_ns_be>`.

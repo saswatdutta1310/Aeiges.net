@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import { DEFAULT_RING_CAPACITY, useAegisSelector, useAegisStore } from "@aegis/core";
@@ -13,14 +13,19 @@ export function TelemetryCharts() {
 
   const hostChartRef = useRef(null);
   const agentChartRef = useRef(null);
+  const [hasSamples, setHasSamples] = useState(() => {
+    const s = store.getSnapshot();
+    const id = s.selectedNodeId;
+    return Boolean(id && s.ringsByNode[id]?.timestampsSec.length);
+  });
 
   useEffect(() => {
     const hostEl = hostChartRef.current;
     const agentEl = agentChartRef.current;
     if (!hostEl || !agentEl) return undefined;
 
-    const widthHost = Math.max(340, hostEl.clientWidth || 520);
-    const widthAgent = Math.max(340, agentEl.clientWidth || 520);
+    const widthHost = Math.max(240, hostEl.clientWidth || 520);
+    const widthAgent = Math.max(240, agentEl.clientWidth || 520);
 
     const scratchTs = new Float64Array(DEFAULT_RING_CAPACITY);
     const scratchRssMb = new Float64Array(DEFAULT_RING_CAPACITY);
@@ -36,17 +41,17 @@ export function TelemetryCharts() {
           y: { range: [0, 100] },
         },
         axes: [
-          { stroke: "#8E9C94", grid: { stroke: "rgba(142, 156, 148, 0.14)" } },
+          { stroke: "#93A299", grid: { stroke: "rgba(147, 162, 153, 0.14)" } },
           {
-            stroke: "#8E9C94",
-            grid: { stroke: "rgba(142, 156, 148, 0.14)" },
+            stroke: "#93A299",
+            grid: { stroke: "rgba(147, 162, 153, 0.14)" },
             values: (_u, vals) => vals.map((v) => `${v.toFixed(0)}%`),
           },
         ],
         series: [
           {},
           { label: "CPU %", stroke: "#68F12B", width: 2.2 },
-          { label: "Mem Used %", stroke: "#F4F3EB", width: 2 },
+          { label: "Mem Used %", stroke: "#EDF1EC", width: 2 },
           { label: "PSI CPU some10", stroke: "#D9822B", width: 1.6 },
         ],
       },
@@ -61,21 +66,25 @@ export function TelemetryCharts() {
         cursor: { drag: { x: false, y: false } },
         scales: {
           x: { time: true },
-          rss: { auto: true },
-          us: { auto: true },
+          rss: {
+            range: (_u, _min, max) => [0, Math.max(8.5, (Number.isFinite(max) ? max : 8) * 1.15)],
+          },
+          us: {
+            range: (_u, _min, max) => [0, Math.max(500, (Number.isFinite(max) ? max : 500) * 1.2)],
+          },
         },
         axes: [
-          { stroke: "#8E9C94", grid: { stroke: "rgba(142, 156, 148, 0.14)" } },
+          { stroke: "#93A299", grid: { stroke: "rgba(147, 162, 153, 0.14)" } },
           {
             scale: "rss",
             stroke: "#68F12B",
-            grid: { stroke: "rgba(142, 156, 148, 0.14)" },
+            grid: { stroke: "rgba(147, 162, 153, 0.14)" },
             values: (_u, vals) => vals.map((v) => `${v.toFixed(1)} MB`),
           },
           {
             side: 1,
             scale: "us",
-            stroke: "#F4F3EB",
+            stroke: "#EDF1EC",
             grid: { show: false },
             values: (_u, vals) => vals.map((v) => `${v.toFixed(0)} µs`),
           },
@@ -83,7 +92,7 @@ export function TelemetryCharts() {
         series: [
           {},
           { label: "aegisd RSS (MB)", scale: "rss", stroke: "#68F12B", width: 2.2 },
-          { label: "Proc Scan (µs)", scale: "us", stroke: "#F4F3EB", width: 1.6 },
+          { label: "Proc Scan (µs)", scale: "us", stroke: "#EDF1EC", width: 1.6 },
         ],
       },
       [new Float64Array(0), new Float64Array(0), new Float64Array(0)],
@@ -91,13 +100,31 @@ export function TelemetryCharts() {
     );
 
     let rafId = null;
+    let sawSamples = false;
+
     const renderSeries = () => {
       rafId = null;
       const snap = store.getSnapshot();
       const targetId = selectedNodeId ?? snap.selectedNodeId;
-      if (!targetId) return;
+      if (!targetId) {
+        if (sawSamples) {
+          sawSamples = false;
+          setHasSamples(false);
+        }
+        return;
+      }
       const rings = snap.ringsByNode[targetId];
-      if (!rings || rings.timestampsSec.length === 0) return;
+      if (!rings || rings.timestampsSec.length === 0) {
+        if (sawSamples) {
+          sawSamples = false;
+          setHasSamples(false);
+        }
+        return;
+      }
+      if (!sawSamples) {
+        sawSamples = true;
+        setHasSamples(true);
+      }
 
       const [tArr, cpuArr, memArr, psiArr] = rings.getChartSeries();
       hostPlot.setData([tArr, cpuArr, memArr, psiArr]);
@@ -141,19 +168,28 @@ export function TelemetryCharts() {
 
   return (
     <div className="charts-grid">
-      <div className="card">
+      <div className="card chart-card">
         <div className="chart-header">
-          <strong>Host CPU / Memory / PSI (10Hz Ring Buffer)</strong>
-          <span className="pill info">600 Samples · Float64Array</span>
+          <div>
+            <strong>Host CPU, Memory &amp; PSI Pressure</strong>
+            <div className="chart-sub">60s sliding window sampled at 10 Hz</div>
+          </div>
+          <span className="pill info">Float64Array</span>
         </div>
-        <div ref={hostChartRef} />
+        <div ref={hostChartRef} style={{ display: hasSamples ? "block" : "none" }} />
+        {!hasSamples && <div className="chart-empty">Waiting for live telemetry frames...</div>}
       </div>
-      <div className="card">
+
+      <div className="card chart-card">
         <div className="chart-header">
-          <strong>Data-Plane Footprint (aegisd RSS &amp; Scan Latency)</strong>
+          <div>
+            <strong>Data-Plane Agent Footprint</strong>
+            <div className="chart-sub">aegisd resident memory vs /proc collection latency</div>
+          </div>
           <span className="pill ok">&lt;8 MB Target</span>
         </div>
-        <div ref={agentChartRef} />
+        <div ref={agentChartRef} style={{ display: hasSamples ? "block" : "none" }} />
+        {!hasSamples && <div className="chart-empty">Waiting for agent health metrics...</div>}
       </div>
     </div>
   );
