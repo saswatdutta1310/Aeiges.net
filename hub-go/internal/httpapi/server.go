@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -185,29 +186,50 @@ func (s *Server) handleUpsertRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(body, &probe); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json payload: "+err.Error())
+		return
+	}
+
 	var route aegisv1.ProxyRouteConfig
 	var ttl time.Duration
 
-	var wrapped upsertRoutePayload
-	if err := json.Unmarshal(body, &wrapped); err == nil && len(wrapped.Route) > 0 {
+	if _, hasRoute := probe["route"]; hasRoute {
+		var wrapped upsertRoutePayload
+		if err := json.Unmarshal(body, &wrapped); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid route payload: "+err.Error())
+			return
+		}
+		if len(wrapped.Route) == 0 || string(wrapped.Route) == "null" {
+			writeError(w, http.StatusBadRequest, "route object is required")
+			return
+		}
 		if err := protojson.Unmarshal(wrapped.Route, &route); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid route protojson: "+err.Error())
 			return
 		}
-		ms := wrapped.TTLMs
-		if ms <= 0 {
-			ms = wrapped.DurationMs
-		}
-		if ms > 0 {
-			ttl = time.Duration(ms) * time.Millisecond
+		ttl, err = parseTTLMs(wrapped.TTLMs, wrapped.DurationMs)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
 		}
 	} else {
 		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, &route); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid route payload: "+err.Error())
 			return
 		}
-		if ms := parseInt64Param(r.URL.Query().Get("ttl_ms")); ms > 0 {
-			ttl = time.Duration(ms) * time.Millisecond
+		if rawTTL := r.URL.Query().Get("ttl_ms"); rawTTL != "" {
+			ms, err := strconv.ParseInt(rawTTL, 10, 64)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid ttl_ms query parameter")
+				return
+			}
+			ttl, err = parseTTLMs(ms, 0)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 		}
 	}
 
@@ -253,8 +275,18 @@ func (s *Server) handleInjectChaos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req injectChaosPayload
-	if err := json.Unmarshal(body, &req); err != nil || req.RouteID == "" {
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json payload: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(req.RouteID) == "" {
 		writeError(w, http.StatusBadRequest, "route_id is required")
+		return
+	}
+
+	ttl, err := parseTTLMs(req.TTLMs, req.DurationMs)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -264,6 +296,10 @@ func (s *Server) handleInjectChaos(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid chaos policy: "+err.Error())
 			return
 		}
+	}
+	if err := reconciler.ValidateChaosPolicy(&chaos); err != nil {
+		writeReconcilerError(w, err)
+		return
 	}
 
 	ds, err := s.reconciler.GetDesiredState(nodeID)
@@ -284,12 +320,6 @@ func (s *Server) handleInjectChaos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target.Chaos = &chaos
-
-	ms := req.TTLMs
-	if ms <= 0 {
-		ms = req.DurationMs
-	}
-	ttl := time.Duration(ms) * time.Millisecond
 
 	updated, expiresAtNs, err := s.reconciler.UpsertProxyRoute(nodeID, target, ttl)
 	if err != nil {
@@ -398,12 +428,19 @@ func parseQueryRange(r *http.Request) (fromNs, toNs uint64, limit int) {
 	return fromNs, toNs, limit
 }
 
-func parseInt64Param(v string) int64 {
-	if v == "" {
-		return 0
+func parseTTLMs(ttlMs, durationMs int64) (time.Duration, error) {
+	if ttlMs < 0 || durationMs < 0 {
+		return 0, fmt.Errorf("ttl_ms and duration_ms must be non-negative")
 	}
-	n, _ := strconv.ParseInt(v, 10, 64)
-	return n
+	ms := ttlMs
+	if ms == 0 {
+		ms = durationMs
+	}
+	maxMs := int64(reconciler.MaxChaosTTL / time.Millisecond)
+	if ms > maxMs {
+		return 0, fmt.Errorf("chaos ttl (%dms) exceeds maximum %s", ms, reconciler.MaxChaosTTL)
+	}
+	return time.Duration(ms) * time.Millisecond, nil
 }
 
 func writeReconcilerError(w http.ResponseWriter, err error) {

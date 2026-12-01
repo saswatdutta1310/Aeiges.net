@@ -346,8 +346,14 @@ func (e *Engine) ListNodes() []*aegisv1.NodeSummary {
 // UpsertProxyRoute inserts or updates a proxy route for nodeID.
 // If chaosTTL > 0 and Chaos.Enabled is true, an auto-reverting TTL timer is scheduled.
 func (e *Engine) UpsertProxyRoute(nodeID string, route *aegisv1.ProxyRouteConfig, chaosTTL time.Duration) (*aegisv1.DesiredState, uint64, error) {
-	if nodeID == "" || route == nil || route.RouteId == "" {
-		return nil, 0, fmt.Errorf("%w: node_id and route.route_id are required", ErrInvalidArgument)
+	if nodeID == "" {
+		return nil, 0, fmt.Errorf("%w: node_id is required", ErrInvalidArgument)
+	}
+	if err := ValidateRouteConfig(route); err != nil {
+		return nil, 0, err
+	}
+	if err := ValidateChaosTTL(chaosTTL); err != nil {
+		return nil, 0, err
 	}
 
 	e.mu.Lock()
@@ -367,6 +373,10 @@ func (e *Engine) UpsertProxyRoute(nodeID string, route *aegisv1.ProxyRouteConfig
 		}
 	}
 	if !replaced {
+		if len(entry.desired.ProxyRoutes) >= MaxRoutesPerNode {
+			e.mu.Unlock()
+			return nil, 0, fmt.Errorf("%w: node %s exceeds maximum %d routes", ErrInvalidArgument, nodeID, MaxRoutesPerNode)
+		}
 		entry.desired.ProxyRoutes = append(entry.desired.ProxyRoutes, clonedRoute)
 	}
 
