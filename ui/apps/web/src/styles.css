@@ -320,6 +320,44 @@ button:disabled {
   color: var(--ink-muted);
 }
 
+.demo-banner {
+  background: var(--obsidian);
+  color: var(--ink-light);
+  border-bottom: 1.5px solid var(--lime);
+  padding: 10px 24px;
+}
+
+.demo-banner__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.demo-banner__copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.demo-banner__copy .pill.ok {
+  background: var(--lime);
+  color: var(--ink);
+  border-color: var(--lime);
+  font-weight: 800;
+}
+
+.demo-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* Chande-Style Gradient & Editorial Sections */
 .hero-band {
   background: linear-gradient(180deg, rgba(104, 241, 43, 0.24) 0%, rgba(104, 241, 43, 0.05) 45%, var(--cream) 100%);

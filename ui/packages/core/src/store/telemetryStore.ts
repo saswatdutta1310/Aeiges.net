@@ -1,6 +1,13 @@
 import { ChaosTTLInfo, HubApiClient, SandboxSignalName } from "../api/hubClient.js";
 import { TelemetryRingSet } from "../buffers/ring.js";
-import { ChaosPolicy, DesiredState, NodeSummary, ProxyRouteConfig } from "../gen/aegis/v1/control.js";
+import { DemoTelemetrySource, DemoTickOutput } from "../demo/simulator.js";
+import {
+  ChaosPolicy,
+  DesiredState,
+  NodeSummary,
+  ProxyRouteConfig,
+  SandboxSpec,
+} from "../gen/aegis/v1/control.js";
 import { ProxyFlowEvent, TelemetryFrame } from "../gen/aegis/v1/telemetry.js";
 import { AegisWsClient, ConnectionStatus, WsFormat } from "../ws/client.js";
 
@@ -13,9 +20,12 @@ export interface AegisStoreOptions {
   nodeFilter?: string;
   ringCapacity?: number;
   pollIntervalMs?: number;
+  demo?: boolean;
+  demoTickMs?: number;
 }
 
 export interface AegisStoreSnapshot {
+  isDemoMode: boolean;
   connectionStatus: ConnectionStatus;
   lastError: string | undefined;
   selectedNodeId: string | undefined;
@@ -38,14 +48,19 @@ export function deriveWsUrl(hubUrl: string): string {
 
 export class AegisTelemetryStore {
   readonly api: HubApiClient;
-  private readonly wsClient: AegisWsClient;
+  private readonly wsClient: AegisWsClient | null;
+  private readonly demoSource: DemoTelemetrySource | null;
+  private readonly demoTickMs: number;
   private readonly ringCapacity: number;
   private readonly pollIntervalMs: number;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private demoTimer: ReturnType<typeof setInterval> | null = null;
+  private demoExpiryTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<() => void>();
   private started = false;
 
   private state: AegisStoreSnapshot = {
+    isDemoMode: false,
     connectionStatus: "disconnected",
     lastError: undefined,
     selectedNodeId: undefined,
@@ -63,26 +78,34 @@ export class AegisTelemetryStore {
     const wsUrl = opts.wsUrl ?? deriveWsUrl(hubUrl);
     this.ringCapacity = opts.ringCapacity ?? 600;
     this.pollIntervalMs = opts.pollIntervalMs ?? 2000;
+    this.demoTickMs = opts.demoTickMs ?? 100;
     this.api = new HubApiClient(hubUrl);
     if (opts.nodeFilter) {
       this.state.selectedNodeId = opts.nodeFilter;
     }
 
-    this.wsClient = new AegisWsClient({
-      url: wsUrl,
-      format: opts.wsFormat ?? "protobuf",
-      nodeFilter: opts.nodeFilter,
-      onFrame: (frame) => this.ingestFrame(frame),
-      onStatusChange: (status, detail) => {
-        this.state = {
-          ...this.state,
-          connectionStatus: status,
-          lastError: status === "connected" ? undefined : (detail ?? this.state.lastError),
-          version: this.state.version + 1,
-        };
-        this.emit();
-      },
-    });
+    if (opts.demo) {
+      this.state.isDemoMode = true;
+      this.demoSource = new DemoTelemetrySource();
+      this.wsClient = null;
+    } else {
+      this.demoSource = null;
+      this.wsClient = new AegisWsClient({
+        url: wsUrl,
+        format: opts.wsFormat ?? "protobuf",
+        nodeFilter: opts.nodeFilter,
+        onFrame: (frame) => this.ingestFrame(frame),
+        onStatusChange: (status, detail) => {
+          this.state = {
+            ...this.state,
+            connectionStatus: status,
+            lastError: status === "connected" ? undefined : (detail ?? this.state.lastError),
+            version: this.state.version + 1,
+          };
+          this.emit();
+        },
+      });
+    }
   }
 
   start(): void {
@@ -90,7 +113,25 @@ export class AegisTelemetryStore {
       return;
     }
     this.started = true;
-    this.wsClient.connect();
+    if (this.demoSource) {
+      const history = this.demoSource.seedHistory(60, this.demoTickMs);
+      for (const batch of history) {
+        this.applyDemoTick(batch, false);
+      }
+      this.state = {
+        ...this.state,
+        connectionStatus: "connected",
+        lastError: undefined,
+        version: this.state.version + 1,
+      };
+      this.emit();
+      this.demoTimer = setInterval(() => {
+        this.stepDemo();
+      }, this.demoTickMs);
+      return;
+    }
+
+    this.wsClient?.connect();
     void this.refreshMetadata();
     this.pollTimer = setInterval(() => {
       void this.refreshMetadata();
@@ -102,10 +143,26 @@ export class AegisTelemetryStore {
       return;
     }
     this.started = false;
-    this.wsClient.disconnect();
+    this.wsClient?.disconnect();
     if (this.pollTimer !== null) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (this.demoTimer !== null) {
+      clearInterval(this.demoTimer);
+      this.demoTimer = null;
+    }
+    if (this.demoExpiryTimer !== null) {
+      clearTimeout(this.demoExpiryTimer);
+      this.demoExpiryTimer = null;
+    }
+    if (this.demoSource) {
+      this.state = {
+        ...this.state,
+        connectionStatus: "disconnected",
+        version: this.state.version + 1,
+      };
+      this.emit();
     }
   }
 
@@ -186,6 +243,11 @@ export class AegisTelemetryStore {
   }
 
   async refreshMetadata(): Promise<void> {
+    if (this.demoSource) {
+      const batch = this.demoSource.tick();
+      this.applyDemoTick(batch, true);
+      return;
+    }
     try {
       const [nodes, activeChaos] = await Promise.all([
         this.api.listNodes(),
@@ -220,6 +282,20 @@ export class AegisTelemetryStore {
   }
 
   async refreshDesiredState(nodeId: string): Promise<void> {
+    if (this.demoSource) {
+      try {
+        const ds = this.demoSource.getDesiredState(nodeId);
+        this.state = {
+          ...this.state,
+          desiredByNode: { ...this.state.desiredByNode, [nodeId]: ds },
+          version: this.state.version + 1,
+        };
+        this.emit();
+      } catch {
+        // ignore unknown node
+      }
+      return;
+    }
     try {
       const ds = await this.api.getDesiredState(nodeId);
       this.state = {
@@ -239,6 +315,21 @@ export class AegisTelemetryStore {
     chaos: ChaosPolicy,
     durationMs = 0,
   ): Promise<DesiredState> {
+    if (this.demoSource) {
+      const res = this.demoSource.injectChaos(nodeId, routeId, chaos, durationMs);
+      const prevFlows = this.state.flowsByNode[nodeId] ?? [];
+      const mergedFlows = [...res.burstFlows.slice().reverse(), ...prevFlows].slice(0, MAX_FLOWS_PER_NODE);
+      this.state = {
+        ...this.state,
+        desiredByNode: { ...this.state.desiredByNode, [nodeId]: res.desiredState },
+        flowsByNode: { ...this.state.flowsByNode, [nodeId]: mergedFlows },
+        activeChaosTTLs: res.activeChaosTTLs,
+        version: this.state.version + 1,
+      };
+      this.scheduleDemoExpiry();
+      this.stepDemo();
+      return res.desiredState;
+    }
     const res = await this.api.injectChaos(nodeId, routeId, chaos, durationMs);
     this.state = {
       ...this.state,
@@ -259,6 +350,18 @@ export class AegisTelemetryStore {
     route: ProxyRouteConfig,
     ttlMs = 0,
   ): Promise<DesiredState> {
+    if (this.demoSource) {
+      const res = this.demoSource.upsertRoute(nodeId, route, ttlMs);
+      this.state = {
+        ...this.state,
+        desiredByNode: { ...this.state.desiredByNode, [nodeId]: res.desiredState },
+        activeChaosTTLs: res.activeChaosTTLs,
+        version: this.state.version + 1,
+      };
+      this.scheduleDemoExpiry();
+      this.stepDemo();
+      return res.desiredState;
+    }
     const res = await this.api.upsertRoute(nodeId, route, ttlMs);
     this.state = {
       ...this.state,
@@ -271,7 +374,61 @@ export class AegisTelemetryStore {
   }
 
   async deleteRoute(nodeId: string, routeId: string): Promise<DesiredState> {
+    if (this.demoSource) {
+      const res = this.demoSource.deleteRoute(nodeId, routeId);
+      this.state = {
+        ...this.state,
+        desiredByNode: { ...this.state.desiredByNode, [nodeId]: res.desiredState },
+        activeChaosTTLs: res.activeChaosTTLs,
+        version: this.state.version + 1,
+      };
+      this.scheduleDemoExpiry();
+      this.stepDemo();
+      return res.desiredState;
+    }
     const ds = await this.api.deleteRoute(nodeId, routeId);
+    this.state = {
+      ...this.state,
+      desiredByNode: { ...this.state.desiredByNode, [nodeId]: ds },
+      version: this.state.version + 1,
+    };
+    this.emit();
+    return ds;
+  }
+
+  async upsertSandbox(nodeId: string, sandbox: SandboxSpec): Promise<DesiredState> {
+    if (this.demoSource) {
+      const ds = this.demoSource.upsertSandbox(nodeId, sandbox);
+      this.state = {
+        ...this.state,
+        desiredByNode: { ...this.state.desiredByNode, [nodeId]: ds },
+        version: this.state.version + 1,
+      };
+      this.stepDemo();
+      return ds;
+    }
+    const ds = await this.api.upsertSandbox(nodeId, sandbox);
+    this.state = {
+      ...this.state,
+      desiredByNode: { ...this.state.desiredByNode, [nodeId]: ds },
+      version: this.state.version + 1,
+    };
+    this.emit();
+    return ds;
+  }
+
+  async deleteSandbox(nodeId: string, sandboxId: string): Promise<DesiredState> {
+    if (this.demoSource) {
+      const ds = this.demoSource.deleteSandbox(nodeId, sandboxId);
+      this.state = {
+        ...this.state,
+        desiredByNode: { ...this.state.desiredByNode, [nodeId]: ds },
+        version: this.state.version + 1,
+      };
+      this.stepDemo();
+      return ds;
+    }
+    const ds = await this.api.deleteSandbox(nodeId, sandboxId);
     this.state = {
       ...this.state,
       desiredByNode: { ...this.state.desiredByNode, [nodeId]: ds },
@@ -286,7 +443,79 @@ export class AegisTelemetryStore {
     sandboxId: string,
     signal: SandboxSignalName,
   ): Promise<void> {
+    if (this.demoSource) {
+      this.demoSource.sendSandboxSignal(nodeId, sandboxId, signal);
+      this.stepDemo();
+      return;
+    }
     await this.api.sendSandboxSignal(nodeId, sandboxId, signal);
+  }
+
+  private stepDemo(): void {
+    if (!this.demoSource) return;
+    const batch = this.demoSource.tick();
+    this.applyDemoTick(batch, true);
+    if (batch.ttlExpired) {
+      this.scheduleDemoExpiry();
+    }
+  }
+
+  private scheduleDemoExpiry(): void {
+    if (this.demoExpiryTimer !== null) {
+      clearTimeout(this.demoExpiryTimer);
+      this.demoExpiryTimer = null;
+    }
+    if (!this.demoSource || !this.started) return;
+    const nextMs = this.demoSource.nextExpirationMs();
+    if (nextMs === null) return;
+    const delayMs = Math.max(10, nextMs - Date.now() + 5);
+    this.demoExpiryTimer = setTimeout(() => {
+      this.demoExpiryTimer = null;
+      this.stepDemo();
+      this.scheduleDemoExpiry();
+    }, delayMs);
+  }
+
+  private applyDemoTick(batch: DemoTickOutput, shouldEmit: boolean): void {
+    let ringsByNode = this.state.ringsByNode;
+    let framesByNode = this.state.framesByNode;
+    let flowsByNode = this.state.flowsByNode;
+    let selectedNodeId = this.state.selectedNodeId;
+
+    for (const frame of batch.frames) {
+      const nodeId = frame.nodeId;
+      let rings = ringsByNode[nodeId];
+      if (!rings) {
+        rings = new TelemetryRingSet(this.ringCapacity);
+        ringsByNode = { ...ringsByNode, [nodeId]: rings };
+      }
+      rings.pushFrame(frame);
+
+      if (frame.proxyFlows.length > 0) {
+        const prev = flowsByNode[nodeId] ?? [];
+        const merged = [...frame.proxyFlows.slice().reverse(), ...prev].slice(0, MAX_FLOWS_PER_NODE);
+        flowsByNode = { ...flowsByNode, [nodeId]: merged };
+      }
+
+      framesByNode = { ...framesByNode, [nodeId]: frame };
+      selectedNodeId = selectedNodeId ?? nodeId;
+    }
+
+    this.state = {
+      ...this.state,
+      selectedNodeId,
+      nodes: batch.nodes,
+      framesByNode,
+      ringsByNode,
+      flowsByNode,
+      desiredByNode: batch.desiredByNode,
+      activeChaosTTLs: batch.activeChaosTTLs,
+      version: this.state.version + 1,
+    };
+
+    if (shouldEmit) {
+      this.emit();
+    }
   }
 
   private emit(): void {

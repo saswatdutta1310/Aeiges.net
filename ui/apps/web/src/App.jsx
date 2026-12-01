@@ -36,7 +36,7 @@ export function App() {
   const [wfProgress, setWfProgress] = useState(0);
   const [travelDark, setTravelDark] = useState(false);
 
-  const { nodes, selectedNodeId, selectNode, connectionStatus, lastError } = useNodes();
+  const { nodes, selectedNodeId, selectNode, connectionStatus, lastError, isDemoMode } = useNodes();
   const { frame } = useTelemetry(selectedNodeId);
   const { desiredState, activeTTLs } = useChaosActions(selectedNodeId);
   const { routeStats } = useFlows(selectedNodeId);
@@ -320,11 +320,66 @@ export function App() {
         </div>
       </header>
 
+      {isDemoMode && (
+        <div className="demo-banner" role="status" aria-live="polite">
+          <div className="container demo-banner__inner">
+            <div className="demo-banner__copy">
+              <span className="pill ok">DEMO MODE</span>
+              <span>
+                Simulated 3-node Linux telemetry, chaos proxy, and cgroups v2 sandboxes running in your browser (no hub
+                or Linux agent needed).
+              </span>
+            </div>
+            <div className="demo-banner__actions">
+              <button type="button" className="primary" onClick={() => jumpToSection("topology", "section-topology")}>
+                Try Chaos Injection
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const u = new URL(window.location.href);
+                  u.searchParams.set("demo", "0");
+                  window.location.assign(u.toString());
+                }}
+              >
+                Exit Demo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {lastError && connectionStatus !== "connected" && (
         <div className="light-section" style={{ paddingBottom: 0 }}>
           <div className="container">
-            <div className="card" style={{ borderColor: "var(--coral)", background: "var(--coral-soft)" }}>
-              <strong>Stream Notice:</strong> {lastError}
+            <div
+              className="card"
+              style={{
+                borderColor: "var(--coral)",
+                background: "var(--coral-soft)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <span>
+                <strong>Stream Notice:</strong> {lastError}
+              </span>
+              {!isDemoMode && (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    const u = new URL(window.location.href);
+                    u.searchParams.set("demo", "1");
+                    window.location.assign(u.toString());
+                  }}
+                >
+                  Launch Browser Demo (?demo=1)
+                </button>
+              )}
             </div>
           </div>
         </div>

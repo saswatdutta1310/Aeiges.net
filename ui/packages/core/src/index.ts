@@ -1,6 +1,7 @@
 export * from "./buffers/ring.js";
 export * from "./ws/client.js";
 export * from "./api/hubClient.js";
+export * from "./demo/simulator.js";
 export * from "./store/telemetryStore.js";
 export * from "./store/hooks.js";
 

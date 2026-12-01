@@ -4,6 +4,30 @@ import { AegisProvider } from "@aegis/core";
 import { App } from "./App";
 import "./styles.css";
 
+function safeStorageGet(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // ignore storage errors in private/restricted contexts
+  }
+}
+
+function safeStorageRemove(key) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors in private/restricted contexts
+  }
+}
+
 function deriveWsFromHttp(httpUrl) {
   try {
     const u = new URL(httpUrl, window.location.origin);
@@ -18,28 +42,41 @@ function deriveWsFromHttp(httpUrl) {
   }
 }
 
-function resolveEndpoints() {
+function resolveRuntimeConfig() {
   const params = new URLSearchParams(window.location.search);
   const queryHub = params.get("hub");
   const queryWs = params.get("ws");
+  const queryDemo = params.get("demo");
 
   if (queryHub) {
     if (queryHub === "reset" || queryHub === "local") {
-      window.localStorage.removeItem("aegis.hubUrl");
-      window.localStorage.removeItem("aegis.wsUrl");
+      safeStorageRemove("aegis.hubUrl");
+      safeStorageRemove("aegis.wsUrl");
     } else {
-      window.localStorage.setItem("aegis.hubUrl", queryHub);
+      safeStorageSet("aegis.hubUrl", queryHub);
       if (queryWs) {
-        window.localStorage.setItem("aegis.wsUrl", queryWs);
+        safeStorageSet("aegis.wsUrl", queryWs);
       } else {
-        window.localStorage.removeItem("aegis.wsUrl");
+        safeStorageRemove("aegis.wsUrl");
       }
     }
   }
 
-  const storedHub = window.localStorage.getItem("aegis.hubUrl");
-  const storedWs = window.localStorage.getItem("aegis.wsUrl");
+  const storedHub = safeStorageGet("aegis.hubUrl");
+  const storedWs = safeStorageGet("aegis.wsUrl");
   const runtimeCfg = window.__AEGIS_CONFIG__ ?? {};
+
+  const envDemo =
+    import.meta.env.VITE_AEGIS_DEMO === "1" || import.meta.env.VITE_AEGIS_DEMO === "true";
+
+  let demo = envDemo;
+  if (queryDemo === "1" || queryDemo === "true") {
+    demo = true;
+  } else if (queryDemo === "0" || queryDemo === "false") {
+    demo = false;
+  } else if (queryHub && queryHub !== "reset" && queryHub !== "local") {
+    demo = false;
+  }
 
   const hubUrl =
     (queryHub && queryHub !== "reset" && queryHub !== "local" ? queryHub : null) ??
@@ -55,10 +92,10 @@ function resolveEndpoints() {
     import.meta.env.VITE_AEGIS_WS_URL ??
     deriveWsFromHttp(hubUrl);
 
-  return { hubUrl, wsUrl };
+  return { hubUrl, wsUrl, demo };
 }
 
-const { hubUrl, wsUrl } = resolveEndpoints();
+const { hubUrl, wsUrl, demo } = resolveRuntimeConfig();
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {
@@ -72,6 +109,7 @@ createRoot(rootEl).render(
         hubUrl,
         wsUrl,
         wsFormat: "protobuf",
+        demo,
       }}
     >
       <App />

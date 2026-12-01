@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AegisTelemetryStore,
+  ChaosPolicy,
   DEFAULT_RING_CAPACITY,
+  DemoTelemetrySource,
+  FaultType,
   Float64RingBuffer,
   TelemetryFrame,
   TelemetryRingSet,
@@ -92,7 +95,76 @@ test("TelemetryRingSet and AegisTelemetryStore ingest frames into typed arrays",
 
   store.ingestFrame(frame);
   const snap = store.getSnapshot();
+  assert.equal(snap.isDemoMode, false);
   assert.equal(snap.selectedNodeId, "node-a");
   assert.equal(snap.framesByNode["node-a"]?.seq, "1");
   assert.equal(snap.ringsByNode["node-a"]?.cpuPercent.latest(), 60);
+});
+
+test("DemoTelemetrySource produces multi-node TelemetryFrames with processes, sockets, routes, and sandboxes", () => {
+  const sim = new DemoTelemetrySource(1_700_000_000_000);
+  const out = sim.tick(1_700_000_000_100);
+
+  assert.equal(out.nodes.length, 3);
+  assert.equal(out.frames.length, 3);
+  const primary = out.frames[0]!;
+  assert.ok(primary.host);
+  assert.ok(primary.host.cpuUsagePercent > 0);
+  assert.ok(primary.processes.length >= 6);
+  assert.ok(primary.sockets.length >= 4);
+  assert.ok(primary.proxyStats.length >= 2);
+  assert.ok(primary.proxyFlows.length >= 2);
+  assert.ok(primary.sandboxes.length >= 1);
+  assert.ok(Number(primary.agentHealth?.rssBytes) < 8 * 1024 * 1024);
+});
+
+test("AegisTelemetryStore demo mode runs without WebSocket and auto-reverts chaos TTL", async () => {
+  const store = new AegisTelemetryStore({ demo: true, demoTickMs: 25 });
+  store.start();
+
+  try {
+    const initial = store.getSnapshot();
+    assert.equal(initial.isDemoMode, true);
+    assert.equal(initial.connectionStatus, "connected");
+    assert.equal(initial.nodes.length, 3);
+    assert.ok(initial.selectedNodeId);
+
+    const nodeId = initial.selectedNodeId;
+    const rings = initial.ringsByNode[nodeId];
+    assert.ok(rings && rings.timestampsSec.length >= 60);
+
+    const routeId = initial.desiredByNode[nodeId]?.proxyRoutes[0]?.routeId;
+    assert.ok(routeId);
+
+    await store.injectChaos(
+      nodeId,
+      routeId,
+      ChaosPolicy.create({
+        enabled: true,
+        latency: { probability: 1, delayMs: 250, jitterMs: 10 },
+        httpFault: { probability: 0.5, statusCode: 503, body: "chaos", matchPathPrefix: "", matchMethods: [] },
+      }),
+      120,
+    );
+
+    const duringChaos = store.getSnapshot();
+    const route = duringChaos.desiredByNode[nodeId]?.proxyRoutes.find((r) => r.routeId === routeId);
+    assert.equal(route?.chaos?.enabled, true);
+    assert.equal(duringChaos.activeChaosTTLs.length, 1);
+    const recentRouteFlows = (duringChaos.flowsByNode[nodeId] ?? []).filter((f) => f.routeId === routeId);
+    assert.ok(
+      recentRouteFlows.some(
+        (f) => f.injectedFault === FaultType.FAULT_TYPE_LATENCY || f.injectedFault === FaultType.FAULT_TYPE_HTTP_ABORT,
+      ),
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 220));
+
+    const afterTTL = store.getSnapshot();
+    const revertedRoute = afterTTL.desiredByNode[nodeId]?.proxyRoutes.find((r) => r.routeId === routeId);
+    assert.equal(revertedRoute?.chaos?.enabled, false);
+    assert.equal(afterTTL.activeChaosTTLs.length, 0);
+  } finally {
+    store.stop();
+  }
 });

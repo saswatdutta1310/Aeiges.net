@@ -66,6 +66,7 @@ export function useNodes() {
     refresh,
     connectionStatus: snap.connectionStatus,
     lastError: snap.lastError,
+    isDemoMode: snap.isDemoMode,
   };
 }
 

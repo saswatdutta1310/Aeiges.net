@@ -63,7 +63,7 @@ export function SandboxPanel() {
         },
         desiredState: SandboxDesiredState.SANDBOX_DESIRED_RUNNING,
       });
-      await store.api.upsertSandbox(nodeId, spec);
+      await store.upsertSandbox(nodeId, spec);
       await store.refreshDesiredState(nodeId);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
@@ -77,7 +77,7 @@ export function SandboxPanel() {
     setSubmitting(true);
     setFormError(undefined);
     try {
-      await store.api.deleteSandbox(nodeId, id);
+      await store.deleteSandbox(nodeId, id);
       await store.refreshDesiredState(nodeId);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
