@@ -4,6 +4,7 @@
   "private": true,
   "description": "Aegis-Net Presentation Plane monorepo (@aegis/core, web, tui)",
   "scripts": {
+    "dev": "pnpm --filter @aegis/web dev",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"

@@ -20,7 +20,7 @@ No Linux host or backend required — the web dashboard ships with an in-browser
   ```bash
   cd ui && pnpm install && pnpm --filter @aegis/web dev
   ```
-  Open `http://127.0.0.1:5173/?demo=1`.
+  Open `http://127.0.0.1:5173/?demo=1` (`predev` builds `@aegis/core` automatically on a fresh clone; `pnpm dev` in `ui/` also runs `@aegis/web`).
 
 In demo mode, the dashboard simulates 3 Linux nodes (`edge-fra-01`, `compute-iad-02`, `ingress-sin-03`) at 10 Hz with wandering CPU/memory/PSI signals, process lists, sockets, proxy routes, and sandboxes. Clicking any route in the **Topology** graph lets you inject latency, HTTP aborts, drops, or throttling — the route turns red, simulated latency/error numbers spike, and faults automatically revert when the TTL expires.
 
@@ -140,10 +140,12 @@ make up
 ### 4. Web Console & Terminal Dashboard
 
 ```bash
-# Web Console (http://127.0.0.1:5173, proxies /api and /ws -> http://127.0.0.1:8080)
-cd ui && pnpm --filter @aegis/web dev
+# Web Console (http://127.0.0.1:5173, proxies /api and /ws -> http://127.0.0.1:8080; predev builds @aegis/core)
+cd ui && pnpm install && pnpm --filter @aegis/web dev
 
-# Terminal UI (keys: [1-4] tabs, [/] filter, [c] chaos modal, [q] quit)
+# Terminal UI (keys: [1-4] tabs, [/] filter, [c] chaos modal, [q] quit; predev builds @aegis/core)
+cd ui && pnpm --filter @aegis/tui dev --hub http://127.0.0.1:8080
+# Or run the prebuilt bundle after `make build` / `pnpm -r build`:
 node ui/apps/tui/dist/index.js --hub http://127.0.0.1:8080
 ```
 

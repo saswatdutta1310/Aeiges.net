@@ -7,6 +7,8 @@
     "aegis-tui": "./dist/index.js"
   },
   "scripts": {
+    "predev": "pnpm --filter @aegis/core build",
+    "dev": "tsc -p tsconfig.json && node ./dist/index.js",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "node ./dist/index.js",
