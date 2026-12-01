@@ -8,6 +8,7 @@ import { AegisStoreOptions, AegisStoreSnapshot, AegisTelemetryStore } from "./te
 const EMPTY_FLOWS: ProxyFlowEvent[] = [];
 const EMPTY_STATS: ProxyRouteStats[] = [];
 const EMPTY_SANDBOXES: SandboxStatus[] = [];
+const EMPTY_TTLS: import("../api/hubClient.js").ChaosTTLInfo[] = [];
 
 const AegisStoreContext = createContext<AegisTelemetryStore | null>(null);
 
@@ -52,6 +53,15 @@ export function useAegisStore(): AegisTelemetryStore {
 export function useAegisSnapshot(): AegisStoreSnapshot {
   const store = useAegisStore();
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+export function useAegisSelector<T>(selector: (snap: AegisStoreSnapshot) => T): T {
+  const store = useAegisStore();
+  return useSyncExternalStore(
+    store.subscribe,
+    () => selector(store.getSnapshot()),
+    () => selector(store.getSnapshot()),
+  );
 }
 
 export function useNodes() {
@@ -141,8 +151,17 @@ export function useSandboxes(nodeId?: string) {
 
 export function useChaosActions(nodeId?: string) {
   const store = useAegisStore();
-  const snap = useAegisSnapshot();
-  const targetId = nodeId ?? snap.selectedNodeId;
+  const snapNodeId = useAegisSelector((s) => s.selectedNodeId);
+  const targetId = nodeId ?? snapNodeId;
+  const desiredState = useAegisSelector((s) => (targetId ? s.desiredByNode[targetId] : undefined));
+  const activeChaosTTLs = useAegisSelector((s) => s.activeChaosTTLs);
+  const activeTTLs = useMemo(
+    () =>
+      activeChaosTTLs.length === 0
+        ? EMPTY_TTLS
+        : activeChaosTTLs.filter((t) => !targetId || t.node_id === targetId),
+    [activeChaosTTLs, targetId],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
 
@@ -216,8 +235,8 @@ export function useChaosActions(nodeId?: string) {
 
   return {
     nodeId: targetId,
-    desiredState: targetId ? snap.desiredByNode[targetId] : undefined,
-    activeTTLs: snap.activeChaosTTLs.filter((t) => !targetId || t.node_id === targetId),
+    desiredState,
+    activeTTLs,
     injectChaos,
     clearChaos,
     upsertRoute,

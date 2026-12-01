@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
-import { DEFAULT_RING_CAPACITY, useAegisStore, useNodes } from "@aegis/core";
+import { DEFAULT_RING_CAPACITY, useAegisSelector, useAegisStore } from "@aegis/core";
 
 /**
  * Imperative uPlot canvas charts fed directly from @aegis/core Float64Array ring buffers.
@@ -9,7 +9,7 @@ import { DEFAULT_RING_CAPACITY, useAegisStore, useNodes } from "@aegis/core";
  */
 export function TelemetryCharts() {
   const store = useAegisStore();
-  const { selectedNodeId } = useNodes();
+  const selectedNodeId = useAegisSelector((s) => s.selectedNodeId);
 
   const hostChartRef = useRef(null);
   const agentChartRef = useRef(null);

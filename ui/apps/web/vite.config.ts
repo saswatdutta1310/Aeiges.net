@@ -39,8 +39,6 @@ export default defineConfig({
         manualChunks: {
           "flow-vendor": ["@xyflow/react"],
           "viz-vendor": ["uplot", "@tanstack/react-virtual"],
-          "three-vendor": ["three"],
-          "motion-vendor": ["gsap", "lenis"],
         },
       },
     },

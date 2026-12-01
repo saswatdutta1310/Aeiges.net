@@ -1,14 +1,41 @@
-import React, { useMemo, useState } from "react";
-import { FaultType, useFlows } from "@aegis/core";
+import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { FaultType, useAegisSelector, useAegisStore } from "@aegis/core";
 import { faultBadgeText, formatBytes, formatDurationNs, protocolText } from "../utils";
 
-export function FlowStream() {
-  const { flows, routeStats } = useFlows();
+export const FlowStream = React.memo(function FlowStream() {
+  const store = useAegisStore();
+  const selectedNodeId = useAegisSelector((s) => s.selectedNodeId);
+
+  const [snapshot, setSnapshot] = useState(() => {
+    const s = store.getSnapshot();
+    const id = s.selectedNodeId;
+    return {
+      flows: id ? (s.flowsByNode[id] ?? []) : [],
+      routeStats: id ? (s.framesByNode[id]?.proxyStats ?? []) : [],
+    };
+  });
+
+  useEffect(() => {
+    const sync = () => {
+      const s = store.getSnapshot();
+      const id = selectedNodeId ?? s.selectedNodeId;
+      setSnapshot({
+        flows: id ? (s.flowsByNode[id] ?? []) : [],
+        routeStats: id ? (s.framesByNode[id]?.proxyStats ?? []) : [],
+      });
+    };
+    sync();
+    const id = window.setInterval(sync, 500);
+    return () => window.clearInterval(id);
+  }, [store, selectedNodeId]);
+
+  const { flows, routeStats } = snapshot;
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [faultFilter, setFaultFilter] = useState("all");
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return flows.filter((f) => {
       if (faultFilter === "faults" && f.injectedFault === FaultType.FAULT_TYPE_NONE && !f.dropped) {
         return false;
@@ -26,7 +53,7 @@ export function FlowStream() {
         String(f.httpStatus).includes(q)
       );
     });
-  }, [flows, search, faultFilter]);
+  }, [flows, deferredSearch, faultFilter]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -96,7 +123,7 @@ export function FlowStream() {
           </div>
         </div>
 
-        <div style={{ maxHeight: 420, overflow: "auto" }} data-lenis-prevent>
+        <div style={{ maxHeight: 460, overflow: "auto" }}>
           <table className="data-table">
             <thead>
               <tr>
@@ -148,4 +175,4 @@ export function FlowStream() {
       </div>
     </div>
   );
-}
+});

@@ -12,6 +12,7 @@ import { ProxyFlowEvent, TelemetryFrame } from "../gen/aegis/v1/telemetry.js";
 import { AegisWsClient, ConnectionStatus, WsFormat } from "../ws/client.js";
 
 const MAX_FLOWS_PER_NODE = 200;
+const EMPTY_TTLS: ChaosTTLInfo[] = [];
 
 export interface AegisStoreOptions {
   hubUrl?: string;
@@ -333,7 +334,12 @@ export class AegisTelemetryStore {
         ...this.state,
         nodes,
         selectedNodeId,
-        activeChaosTTLs: activeChaos,
+        activeChaosTTLs:
+          activeChaos.length === 0 && this.state.activeChaosTTLs.length === 0
+            ? this.state.activeChaosTTLs
+            : activeChaos.length === 0
+              ? EMPTY_TTLS
+              : activeChaos,
         authError: false,
         lastError: this.state.authError ? undefined : this.state.lastError,
         version: this.state.version + 1,
@@ -584,7 +590,12 @@ export class AegisTelemetryStore {
       ringsByNode,
       flowsByNode,
       desiredByNode: batch.desiredByNode,
-      activeChaosTTLs: batch.activeChaosTTLs,
+      activeChaosTTLs:
+        batch.activeChaosTTLs.length === 0 && this.state.activeChaosTTLs.length === 0
+          ? this.state.activeChaosTTLs
+          : batch.activeChaosTTLs.length === 0
+            ? EMPTY_TTLS
+            : batch.activeChaosTTLs,
       version: this.state.version + 1,
     };
 

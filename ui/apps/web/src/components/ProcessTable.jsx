@@ -1,27 +1,45 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useTelemetry } from "@aegis/core";
+import { useAegisSelector, useAegisStore } from "@aegis/core";
 import { formatBytes, processStateText } from "../utils";
 
-export function ProcessTable() {
-  const { frame } = useTelemetry();
+export const ProcessTable = React.memo(function ProcessTable() {
+  const store = useAegisStore();
+  const selectedNodeId = useAegisSelector((s) => s.selectedNodeId);
+  const [processes, setProcesses] = useState(() => {
+    const s = store.getSnapshot();
+    const id = s.selectedNodeId;
+    return id ? (s.framesByNode[id]?.processes ?? []) : [];
+  });
+
+  useEffect(() => {
+    const sync = () => {
+      const s = store.getSnapshot();
+      const id = selectedNodeId ?? s.selectedNodeId;
+      setProcesses(id ? (s.framesByNode[id]?.processes ?? []) : []);
+    };
+    sync();
+    const id = window.setInterval(sync, 500);
+    return () => window.clearInterval(id);
+  }, [store, selectedNodeId]);
+
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [sortCol, setSortCol] = useState("cpu");
   const [desc, setDesc] = useState(true);
   const parentRef = useRef(null);
 
   const rows = useMemo(() => {
-    const raw = frame?.processes ?? [];
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const filtered = q
-      ? raw.filter(
+      ? processes.filter(
           (p) =>
             p.comm.toLowerCase().includes(q) ||
             p.cmdline.toLowerCase().includes(q) ||
             String(p.pid).includes(q) ||
             p.sandboxId.toLowerCase().includes(q),
         )
-      : raw.slice();
+      : processes.slice();
 
     filtered.sort((a, b) => {
       let diff = 0;
@@ -47,13 +65,13 @@ export function ProcessTable() {
       return desc ? -diff : diff;
     });
     return filtered;
-  }, [frame, search, sortCol, desc]);
+  }, [processes, deferredSearch, sortCol, desc]);
 
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 32,
-    overscan: 12,
+    estimateSize: () => 34,
+    overscan: 8,
   });
 
   const toggleSort = (col) => {
@@ -70,7 +88,7 @@ export function ProcessTable() {
       <div className="table-toolbar">
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <strong>Linux Process Table ({rows.length} active)</strong>
-          <span className="pill ok">@tanstack/react-virtual 60fps</span>
+          <span className="pill ok">Virtualized 60fps</span>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <input
@@ -95,7 +113,7 @@ export function ProcessTable() {
         </div>
       </div>
 
-      <div ref={parentRef} className="virtual-scroll" data-lenis-prevent>
+      <div ref={parentRef} className="virtual-scroll">
         <div className="proc-header">
           <span>PID</span>
           <span>PPID</span>
@@ -149,4 +167,4 @@ export function ProcessTable() {
       </div>
     </div>
   );
-}
+});

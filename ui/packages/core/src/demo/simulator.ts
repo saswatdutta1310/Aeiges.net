@@ -65,6 +65,8 @@ interface SimulatedNodeState {
   uptimeSecs: number;
   seq: number;
   generation: number;
+  cachedGen: number;
+  cachedDesired: DesiredState | null;
   phaseOffset: number;
   routes: Map<string, SimulatedRouteState>;
   sandboxes: Map<string, SimulatedSandboxState>;
@@ -208,6 +210,8 @@ export class DemoTelemetrySource {
       uptimeSecs: 14_820,
       seq: 0,
       generation: 1,
+      cachedGen: 0,
+      cachedDesired: null,
       phaseOffset: 0,
       routes: fraRoutes,
       sandboxes: fraSandboxes,
@@ -238,6 +242,8 @@ export class DemoTelemetrySource {
       uptimeSecs: 42_190,
       seq: 0,
       generation: 1,
+      cachedGen: 0,
+      cachedDesired: null,
       phaseOffset: 2.1,
       routes: iadRoutes,
       sandboxes: iadSandboxes,
@@ -268,6 +274,8 @@ export class DemoTelemetrySource {
       uptimeSecs: 8_640,
       seq: 0,
       generation: 1,
+      cachedGen: 0,
+      cachedDesired: null,
       phaseOffset: 4.2,
       routes: sinRoutes,
       sandboxes: sinSandboxes,
@@ -955,10 +963,13 @@ export class DemoTelemetrySource {
   }
 
   private buildDesiredState(node: SimulatedNodeState): DesiredState {
+    if (node.cachedDesired && node.cachedGen === node.generation) {
+      return node.cachedDesired;
+    }
     const proxyRoutes = Array.from(node.routes.values()).map((r) => r.config);
     const sandboxes = Array.from(node.sandboxes.values()).map((s) => s.spec);
     const hashInput = JSON.stringify({ gen: node.generation, routes: proxyRoutes, sandboxes });
-    return DesiredState.create({
+    const ds = DesiredState.create({
       nodeId: node.nodeId,
       generation: String(node.generation),
       configHash: fnvHashHex(hashInput),
@@ -966,5 +977,8 @@ export class DemoTelemetrySource {
       proxyRoutes,
       sandboxes,
     });
+    node.cachedGen = node.generation;
+    node.cachedDesired = ds;
+    return ds;
   }
 }

@@ -1,17 +1,52 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   SandboxDesiredState,
   SandboxSpec,
+  useAegisSelector,
   useAegisStore,
   useChaosActions,
-  useSandboxes,
 } from "@aegis/core";
 import { formatBytes, sandboxStateMeta } from "../utils";
 
-export function SandboxPanel() {
+export const SandboxPanel = React.memo(function SandboxPanel() {
   const store = useAegisStore();
-  const { nodeId, sandboxes, sendSignal, busy, error } = useSandboxes();
+  const nodeId = useAegisSelector((s) => s.selectedNodeId);
   const { desiredState } = useChaosActions(nodeId);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(undefined);
+
+  const sendSignal = useCallback(
+    async (sbId, signal) => {
+      if (!nodeId) return;
+      setBusy(true);
+      setError(undefined);
+      try {
+        await store.sendSandboxSignal(nodeId, sbId, signal);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [store, nodeId],
+  );
+
+  const [sandboxes, setSandboxes] = useState(() => {
+    const s = store.getSnapshot();
+    const id = s.selectedNodeId;
+    return id ? (s.framesByNode[id]?.sandboxes ?? []) : [];
+  });
+
+  useEffect(() => {
+    const sync = () => {
+      const s = store.getSnapshot();
+      const id = nodeId ?? s.selectedNodeId;
+      setSandboxes(id ? (s.framesByNode[id]?.sandboxes ?? []) : []);
+    };
+    sync();
+    const id = window.setInterval(sync, 500);
+    return () => window.clearInterval(id);
+  }, [store, nodeId, desiredState]);
 
   const [sandboxId, setSandboxId] = useState("sb-demo");
   const [name, setName] = useState("demo-worker");
@@ -270,4 +305,4 @@ export function SandboxPanel() {
       </form>
     </div>
   );
-}
+});
