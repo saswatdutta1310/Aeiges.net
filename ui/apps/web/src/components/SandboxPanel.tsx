@@ -1,0 +1,269 @@
+import React, { useState } from "react";
+import {
+  SandboxDesiredState,
+  SandboxSpec,
+  useAegisStore,
+  useChaosActions,
+  useSandboxes,
+} from "@aegis/core";
+import { formatBytes, sandboxStateMeta } from "../utils";
+
+export function SandboxPanel(): React.ReactElement {
+  const store = useAegisStore();
+  const { nodeId, sandboxes, sendSignal, busy, error } = useSandboxes();
+  const { desiredState } = useChaosActions(nodeId);
+
+  const [sandboxId, setSandboxId] = useState("sb-demo");
+  const [name, setName] = useState("demo-worker");
+  const [command, setCommand] = useState("/bin/sleep");
+  const [argsText, setArgsText] = useState("300");
+  const [memMaxMb, setMemMaxMb] = useState("64");
+  const [cpuQuotaPct, setCpuQuotaPct] = useState("50");
+  const [pidsMax, setPidsMax] = useState("32");
+  const [isolatePid, setIsolatePid] = useState(true);
+  const [isolateUts, setIsolateUts] = useState(true);
+  const [isolateIpc, setIsolateIpc] = useState(true);
+  const [isolateMnt, setIsolateMnt] = useState(false);
+  const [formError, setFormError] = useState<string | undefined>();
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleLaunch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nodeId || !sandboxId.trim() || !command.trim()) return;
+    setSubmitting(true);
+    setFormError(undefined);
+    try {
+      const memBytes = Math.max(0, Number(memMaxMb) || 0) * 1024 * 1024;
+      const cpuPeriod = 100_000;
+      const cpuQuota = Math.round((Math.max(0, Number(cpuQuotaPct) || 0) / 100) * cpuPeriod);
+      const spec = SandboxSpec.create({
+        sandboxId: sandboxId.trim(),
+        name: name.trim() || sandboxId.trim(),
+        command: command.trim(),
+        args: argsText
+          .split(/\s+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        workingDir: "/",
+        env: {},
+        namespaces: {
+          isolatePid,
+          isolateNet: false,
+          isolateMnt,
+          isolateUts,
+          isolateIpc,
+          isolateUser: false,
+        },
+        cgroupLimits: {
+          memoryMaxBytes: String(memBytes),
+          memoryHighBytes: String(Math.round(memBytes * 0.85)),
+          cpuQuotaUs: String(cpuQuota),
+          cpuPeriodUs: String(cpuPeriod),
+          pidsMax: String(Math.max(0, Number(pidsMax) || 0)),
+        },
+        desiredState: SandboxDesiredState.SANDBOX_DESIRED_RUNNING,
+      });
+      await store.api.upsertSandbox(nodeId, spec);
+      await store.refreshDesiredState(nodeId);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!nodeId) return;
+    setSubmitting(true);
+    setFormError(undefined);
+    try {
+      await store.api.deleteSandbox(nodeId, id);
+      await store.refreshDesiredState(nodeId);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const desiredCount = desiredState?.sandboxes?.length ?? 0;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div className="card">
+        <div className="table-toolbar">
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <strong>cgroups v2 &amp; Namespace Sandboxes ({sandboxes.length} live / {desiredCount} desired)</strong>
+            <span className="pill ok">nix::sched::clone + cgroup2</span>
+          </div>
+        </div>
+
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Sandbox ID</th>
+              <th>PID</th>
+              <th>State</th>
+              <th>Memory (current / limit)</th>
+              <th>CPU Time</th>
+              <th>Cgroup Path</th>
+              <th>Controls</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sandboxes.length === 0 ? (
+              <tr>
+                <td colSpan={7} style={{ color: "#8fa3bf" }}>
+                  No live sandboxes reported on {nodeId ?? "selected node"}.
+                </td>
+              </tr>
+            ) : (
+              sandboxes.map((sb) => {
+                const st = sandboxStateMeta(sb.state);
+                const cur = Number(sb.memoryCurrentBytes ?? "0");
+                const lim = Number(sb.memoryLimitBytes ?? "0");
+                const pct = lim > 0 ? Math.min(100, (cur / lim) * 100) : 0;
+                const cpuMs = (Number(sb.cpuUsageUsec ?? "0") / 1000).toFixed(1);
+                return (
+                  <tr key={sb.sandboxId}>
+                    <td>
+                      <strong>{sb.sandboxId}</strong>
+                      <div style={{ color: "#8fa3bf", fontSize: 11 }}>{sb.name}</div>
+                    </td>
+                    <td>{sb.pid || "-"}</td>
+                    <td>
+                      <span className={`pill ${st.tone}`}>{st.label}</span>
+                      {sb.errorMessage && (
+                        <div style={{ color: "#fca5a5", fontSize: 11 }}>{sb.errorMessage}</div>
+                      )}
+                    </td>
+                    <td style={{ minWidth: 210 }}>
+                      <div>
+                        {formatBytes(cur)} / {lim > 0 ? formatBytes(lim) : "unlimited"}
+                      </div>
+                      {lim > 0 && (
+                        <div className="progress-track" style={{ marginTop: 4 }}>
+                          <div
+                            className="progress-fill"
+                            style={{
+                              width: `${pct}%`,
+                              background: pct > 85 ? "#ef4444" : "#22c55e",
+                            }}
+                          />
+                        </div>
+                      )}
+                    </td>
+                    <td>{cpuMs} ms</td>
+                    <td>{sb.cgroupPath || "-"}</td>
+                    <td>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void sendSignal(sb.sandboxId, "START")}
+                        >
+                          Start
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void sendSignal(sb.sandboxId, "STOP")}
+                        >
+                          Stop
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void sendSignal(sb.sandboxId, "RESTART")}
+                        >
+                          Restart
+                        </button>
+                        <button
+                          type="button"
+                          className="danger"
+                          disabled={busy}
+                          onClick={() => void sendSignal(sb.sandboxId, "KILL")}
+                        >
+                          Kill
+                        </button>
+                        <button
+                          type="button"
+                          className="danger"
+                          disabled={submitting}
+                          onClick={() => void handleDelete(sb.sandboxId)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+        {error && <div style={{ color: "#fca5a5", marginTop: 8 }}>Signal error: {error}</div>}
+      </div>
+
+      <form className="card" onSubmit={handleLaunch}>
+        <div className="table-toolbar">
+          <strong>Launch / Update Isolated Sandbox</strong>
+        </div>
+        <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+          <div className="form-field">
+            <label>Sandbox ID</label>
+            <input value={sandboxId} onChange={(e) => setSandboxId(e.target.value)} required />
+          </div>
+          <div className="form-field">
+            <label>Name</label>
+            <input value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="form-field">
+            <label>Command</label>
+            <input value={command} onChange={(e) => setCommand(e.target.value)} required />
+          </div>
+          <div className="form-field">
+            <label>Args (space separated)</label>
+            <input value={argsText} onChange={(e) => setArgsText(e.target.value)} />
+          </div>
+          <div className="form-field">
+            <label>Memory Max (MB)</label>
+            <input value={memMaxMb} onChange={(e) => setMemMaxMb(e.target.value)} />
+          </div>
+          <div className="form-field">
+            <label>CPU Quota (% of 1 core)</label>
+            <input value={cpuQuotaPct} onChange={(e) => setCpuQuotaPct(e.target.value)} />
+          </div>
+          <div className="form-field">
+            <label>PIDs Max</label>
+            <input value={pidsMax} onChange={(e) => setPidsMax(e.target.value)} />
+          </div>
+        </div>
+
+        <div style={{ display: "flex", gap: 16, marginTop: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <input type="checkbox" checked={isolatePid} onChange={(e) => setIsolatePid(e.target.checked)} />
+            CLONE_NEWPID
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <input type="checkbox" checked={isolateUts} onChange={(e) => setIsolateUts(e.target.checked)} />
+            CLONE_NEWUTS
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <input type="checkbox" checked={isolateIpc} onChange={(e) => setIsolateIpc(e.target.checked)} />
+            CLONE_NEWIPC
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <input type="checkbox" checked={isolateMnt} onChange={(e) => setIsolateMnt(e.target.checked)} />
+            CLONE_NEWNS (mnt)
+          </label>
+          <button type="submit" className="primary" disabled={!nodeId || submitting}>
+            {submitting ? "Deploying..." : "Deploy Sandbox"}
+          </button>
+        </div>
+
+        {formError && <div style={{ color: "#fca5a5", marginTop: 8 }}>{formError}</div>}
+      </form>
+    </div>
+  );
+}

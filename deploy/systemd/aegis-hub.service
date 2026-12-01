@@ -1,0 +1,38 @@
+[Unit]
+Description=Aegis-Net Control Plane Hub (gRPC Ingestion, BadgerDB Store, Reconciler & WS/Metrics)
+Documentation=https://github.com/saswatdutta1310/Aeiges.net
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aegis
+Group=aegis
+StateDirectory=aegis-hub
+RuntimeDirectory=aegis
+ExecStart=/usr/local/bin/aegis-hub \
+  -grpc-addr :9090 \
+  -uds-path /run/aegis/aegis-hub.sock \
+  -http-addr :8080 \
+  -data-dir /var/lib/aegis-hub \
+  -metrics-ttl 24h \
+  -flows-ttl 6h \
+  -gc-interval 5m
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=10s
+KillSignal=SIGTERM
+LimitNOFILE=65536
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/aegis-hub /run/aegis
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=aegis-hub
+
+[Install]
+WantedBy=multi-user.target

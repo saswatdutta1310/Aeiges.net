@@ -1,0 +1,34 @@
+[Unit]
+Description=Aegis-Net Data Plane Daemon (Telemetry, Chaos Proxy & Process Sandbox)
+Documentation=https://github.com/saswatdutta1310/Aeiges.net
+After=network-online.target aegis-hub.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/aegisd \
+  --hub-endpoint http://127.0.0.1:9090 \
+  --interval-ms 100 \
+  --ring-capacity 64 \
+  --max-processes 64 \
+  --flow-ring-capacity 256 \
+  --cgroup-root /sys/fs/cgroup/aegis
+Restart=always
+RestartSec=2s
+LimitNOFILE=65536
+
+# Required for unified cgroup v2 delegation (/sys/fs/cgroup/aegis/*) and
+# Linux namespace isolation (CLONE_NEWPID/UTS/IPC/NS) via nix::sched::clone.
+Delegate=yes
+CPUAccounting=yes
+MemoryAccounting=yes
+TasksAccounting=yes
+
+# Keep daemon overhead tightly bounded; runtime target <8 MB RSS.
+OOMScoreAdjust=-500
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=aegisd
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,69 @@
+services:
+  aegis-hub:
+    image: golang:1.24-bookworm
+    container_name: aegis-hub
+    working_dir: /workspace/hub-go
+    volumes:
+      - ../hub-go:/workspace/hub-go:ro
+      - aegis-hub-data:/var/lib/aegis-hub
+      - aegis-run:/run/aegis
+    command: >
+      go run ./cmd/aegis-hub
+      -grpc-addr :9090
+      -uds-path /run/aegis/aegis-hub.sock
+      -http-addr :8080
+      -data-dir /var/lib/aegis-hub
+      -metrics-ttl 24h
+      -flows-ttl 6h
+    ports:
+      - "9090:9090"
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || curl -sf http://127.0.0.1:8080/healthz >/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  aegisd:
+    image: rust:1.85-bookworm
+    container_name: aegisd
+    working_dir: /workspace/agent-rust
+    depends_on:
+      aegis-hub:
+        condition: service_healthy
+    privileged: true
+    pid: host
+    cgroup: host
+    volumes:
+      - ../agent-rust:/workspace/agent-rust:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - aegis-run:/run/aegis
+    command: >
+      cargo run --release --
+      --node-id docker-node-1
+      --hub-endpoint http://aegis-hub:9090
+      --interval-ms 100
+      --cgroup-root /sys/fs/cgroup/aegis
+    restart: unless-stopped
+
+  aegis-web:
+    image: node:22-bookworm
+    container_name: aegis-web
+    working_dir: /workspace/ui
+    depends_on:
+      - aegis-hub
+    volumes:
+      - ../ui:/workspace/ui
+    environment:
+      - VITE_AEGIS_HUB_URL=http://127.0.0.1:8080
+      - VITE_AEGIS_WS_URL=ws://127.0.0.1:8080/ws
+    command: >
+      sh -c "corepack enable && pnpm --filter @aegis/web dev -- --host 0.0.0.0 --port 5173"
+    ports:
+      - "5173:5173"
+    restart: unless-stopped
+
+volumes:
+  aegis-hub-data:
+  aegis-run:
