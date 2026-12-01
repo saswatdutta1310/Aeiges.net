@@ -364,6 +364,15 @@ func (e *Engine) UpsertProxyRoute(nodeID string, route *aegisv1.ProxyRouteConfig
 	}
 
 	clonedRoute := proto.Clone(route).(*aegisv1.ProxyRouteConfig)
+	hasTTL := chaosTTL > 0 && clonedRoute.Chaos != nil && clonedRoute.Chaos.Enabled
+	var expiresAt time.Time
+	if hasTTL {
+		expiresAt = time.Now().Add(chaosTTL)
+		clonedRoute.Chaos.ExpiresAtUnixMs = uint64(expiresAt.UnixMilli())
+	} else if clonedRoute.Chaos != nil {
+		clonedRoute.Chaos.ExpiresAtUnixMs = 0
+	}
+
 	replaced := false
 	for i, existing := range entry.desired.ProxyRoutes {
 		if existing.RouteId == clonedRoute.RouteId {
@@ -388,8 +397,8 @@ func (e *Engine) UpsertProxyRoute(nodeID string, route *aegisv1.ProxyRouteConfig
 	e.mu.Unlock()
 
 	var expiresAtNs uint64
-	if chaosTTL > 0 && clonedRoute.Chaos != nil && clonedRoute.Chaos.Enabled {
-		expiresAtNs = e.ttlMgr.Schedule(nodeID, clonedRoute.RouteId, chaosTTL, e.expireChaos)
+	if hasTTL {
+		expiresAtNs = e.ttlMgr.ScheduleAt(nodeID, clonedRoute.RouteId, expiresAt, e.expireChaos)
 	} else {
 		e.ttlMgr.Cancel(nodeID, clonedRoute.RouteId)
 	}

@@ -4,15 +4,46 @@ pub mod l7_http;
 pub mod throttle;
 
 use crate::error::AgentError;
-use crate::proto::aegis::v1::{ProxyFlowEvent, ProxyProtocol, ProxyRouteConfig, ProxyRouteStats};
+use crate::proto::aegis::v1::{
+    ChaosPolicy, ProxyFlowEvent, ProxyProtocol, ProxyRouteConfig, ProxyRouteStats,
+};
 use crate::proxy::flow_ring::{FlowHub, RouteMetrics};
 use crate::proxy::l4_tcp::{bind_l4_listener, serve_l4_listener};
 use crate::proxy::l7_http::{bind_l7_listener, serve_l7_listener};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::warn;
+
+pub(crate) fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub(crate) fn is_chaos_expired_at(policy: &ChaosPolicy, now_ms: u64) -> bool {
+    policy.expires_at_unix_ms > 0 && now_ms >= policy.expires_at_unix_ms
+}
+
+pub(crate) fn active_chaos(chaos: Option<&ChaosPolicy>) -> Option<&ChaosPolicy> {
+    let policy = chaos.filter(|c| c.enabled)?;
+    if is_chaos_expired_at(policy, now_unix_ms()) {
+        return None;
+    }
+    Some(policy)
+}
+
+pub(crate) fn chaos_remaining_ttl(chaos: Option<&ChaosPolicy>) -> Option<Duration> {
+    let policy = chaos.filter(|c| c.enabled)?;
+    if policy.expires_at_unix_ms == 0 {
+        return None;
+    }
+    let remaining_ms = policy.expires_at_unix_ms.saturating_sub(now_unix_ms());
+    Some(Duration::from_millis(remaining_ms))
+}
 
 struct ActiveRoute {
     config: ProxyRouteConfig,
@@ -198,5 +229,45 @@ impl ProxyManager {
         for route in active {
             let _ = route.handle.await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_chaos_respects_expires_at_unix_ms() {
+        let now = now_unix_ms();
+
+        let no_ttl = ChaosPolicy {
+            enabled: true,
+            expires_at_unix_ms: 0,
+            ..Default::default()
+        };
+        assert!(active_chaos(Some(&no_ttl)).is_some());
+
+        let future = ChaosPolicy {
+            enabled: true,
+            expires_at_unix_ms: now + 60_000,
+            ..Default::default()
+        };
+        assert!(active_chaos(Some(&future)).is_some());
+
+        let past = ChaosPolicy {
+            enabled: true,
+            expires_at_unix_ms: now.saturating_sub(1),
+            ..Default::default()
+        };
+        assert!(active_chaos(Some(&past)).is_none());
+
+        assert!(is_chaos_expired_at(
+            &ChaosPolicy {
+                enabled: true,
+                expires_at_unix_ms: 1000,
+                ..Default::default()
+            },
+            1000
+        ));
     }
 }

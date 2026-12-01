@@ -868,14 +868,16 @@ func (x *ProxyRouteConfig) GetConnectTimeoutMs() uint32 {
 
 // ChaosPolicy specifies composable fault injection primitives on a proxy route.
 type ChaosPolicy struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Enabled       bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	Latency       *LatencyFault          `protobuf:"bytes,2,opt,name=latency,proto3" json:"latency,omitempty"`
-	Drop          *DropFault             `protobuf:"bytes,3,opt,name=drop,proto3" json:"drop,omitempty"`
-	HttpFault     *HttpFault             `protobuf:"bytes,4,opt,name=http_fault,json=httpFault,proto3" json:"http_fault,omitempty"`
-	Throttle      *ThrottleFault         `protobuf:"bytes,5,opt,name=throttle,proto3" json:"throttle,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Enabled   bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Latency   *LatencyFault          `protobuf:"bytes,2,opt,name=latency,proto3" json:"latency,omitempty"`
+	Drop      *DropFault             `protobuf:"bytes,3,opt,name=drop,proto3" json:"drop,omitempty"`
+	HttpFault *HttpFault             `protobuf:"bytes,4,opt,name=http_fault,json=httpFault,proto3" json:"http_fault,omitempty"`
+	Throttle  *ThrottleFault         `protobuf:"bytes,5,opt,name=throttle,proto3" json:"throttle,omitempty"`
+	// Optional Unix epoch deadline in milliseconds; when > 0, the agent disables chaos locally once passed.
+	ExpiresAtUnixMs uint64 `protobuf:"varint,6,opt,name=expires_at_unix_ms,json=expiresAtUnixMs,proto3" json:"expires_at_unix_ms,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ChaosPolicy) Reset() {
@@ -941,6 +943,13 @@ func (x *ChaosPolicy) GetThrottle() *ThrottleFault {
 		return x.Throttle
 	}
 	return nil
+}
+
+func (x *ChaosPolicy) GetExpiresAtUnixMs() uint64 {
+	if x != nil {
+		return x.ExpiresAtUnixMs
+	}
+	return 0
 }
 
 type LatencyFault struct {
@@ -1981,14 +1990,15 @@ const file_aegis_v1_control_proto_rawDesc = "" +
 	"\bprotocol\x18\x04 \x01(\x0e2\x17.aegis.v1.ProxyProtocolR\bprotocol\x12\x18\n" +
 	"\aenabled\x18\x05 \x01(\bR\aenabled\x12+\n" +
 	"\x05chaos\x18\x06 \x01(\v2\x15.aegis.v1.ChaosPolicyR\x05chaos\x12,\n" +
-	"\x12connect_timeout_ms\x18\a \x01(\rR\x10connectTimeoutMs\"\xeb\x01\n" +
+	"\x12connect_timeout_ms\x18\a \x01(\rR\x10connectTimeoutMs\"\x98\x02\n" +
 	"\vChaosPolicy\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x120\n" +
 	"\alatency\x18\x02 \x01(\v2\x16.aegis.v1.LatencyFaultR\alatency\x12'\n" +
 	"\x04drop\x18\x03 \x01(\v2\x13.aegis.v1.DropFaultR\x04drop\x122\n" +
 	"\n" +
 	"http_fault\x18\x04 \x01(\v2\x13.aegis.v1.HttpFaultR\thttpFault\x123\n" +
-	"\bthrottle\x18\x05 \x01(\v2\x17.aegis.v1.ThrottleFaultR\bthrottle\"h\n" +
+	"\bthrottle\x18\x05 \x01(\v2\x17.aegis.v1.ThrottleFaultR\bthrottle\x12+\n" +
+	"\x12expires_at_unix_ms\x18\x06 \x01(\x04R\x0fexpiresAtUnixMs\"h\n" +
 	"\fLatencyFault\x12 \n" +
 	"\vprobability\x18\x01 \x01(\x01R\vprobability\x12\x19\n" +
 	"\bdelay_ms\x18\x02 \x01(\rR\adelayMs\x12\x1b\n" +

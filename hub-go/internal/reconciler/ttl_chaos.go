@@ -48,10 +48,19 @@ func (m *ChaosTTLManager) Schedule(nodeID, routeID string, ttl time.Duration, on
 	if ttl <= 0 || m.stopped.Load() {
 		return 0
 	}
+	return m.ScheduleAt(nodeID, routeID, time.Now().Add(ttl), onExpire)
+}
+
+// ScheduleAt sets or replaces an auto-revert timer for (nodeID, routeID) expiring at expiresAt.
+// Returns the expiration timestamp in Unix nanoseconds.
+func (m *ChaosTTLManager) ScheduleAt(nodeID, routeID string, expiresAt time.Time, onExpire func(nodeID, routeID string)) uint64 {
+	ttl := time.Until(expiresAt)
+	if ttl <= 0 || m.stopped.Load() {
+		return 0
+	}
 
 	key := ChaosKey{NodeID: nodeID, RouteID: routeID}
 	tok := m.nextTok.Add(1)
-	expiresAt := time.Now().Add(ttl)
 	expiresAtNs := uint64(expiresAt.UnixNano())
 
 	m.mu.Lock()

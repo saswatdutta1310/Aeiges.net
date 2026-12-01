@@ -4,6 +4,7 @@ use crate::proto::aegis::v1::{
 };
 use crate::proxy::flow_ring::{FlowHub, RouteMetrics};
 use crate::proxy::throttle::TokenBucket;
+use crate::proxy::{active_chaos, chaos_remaining_ttl};
 use socket2::SockRef;
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
@@ -62,6 +63,8 @@ pub async fn serve_l4_listener(
 
     info!(route_id = %cfg.route_id, listen = %metrics.listen_addr, upstream = %cfg.upstream_addr, "L4 chaos proxy listener started");
 
+    let mut expiry_deadline = chaos_remaining_ttl(cfg.chaos.as_ref());
+
     loop {
         tokio::select! {
             accept_res = listener.accept() => {
@@ -87,6 +90,15 @@ pub async fn serve_l4_listener(
                         warn!(route_id = %cfg.route_id, error = %err, "L4 accept error");
                     }
                 }
+            }
+            _ = async {
+                match expiry_deadline {
+                    Some(dur) => tokio::time::sleep(dur).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                expiry_deadline = None;
+                info!(route_id = %cfg.route_id, "L4 chaos policy expired locally; disabling fault injection");
             }
             _ = cancel_rx.changed() => {
                 if *cancel_rx.borrow() {
@@ -116,7 +128,8 @@ async fn handle_l4_conn(
     let _ = client.set_nodelay(true);
 
     let (dest_ip, dest_port) = split_addr(&cfg.upstream_addr);
-    let chaos = cfg.chaos.as_ref().filter(|c| c.enabled);
+    let chaos = active_chaos(cfg.chaos.as_ref());
+    let active_throttle = if chaos.is_some() { throttle } else { None };
 
     if let Some(drop_fault) = chaos.and_then(|c| c.drop.as_ref()) {
         if drop_fault.probability > 0.0 && fastrand::f64() < drop_fault.probability {
@@ -193,7 +206,7 @@ async fn handle_l4_conn(
     };
     let _ = upstream.set_nodelay(true);
 
-    let (bytes_in, bytes_out, throttled_bytes, err_msg) = match throttle {
+    let (bytes_in, bytes_out, throttled_bytes, err_msg) = match active_throttle {
         Some(bucket) => {
             let (mut cr, mut cw) = client.into_split();
             let (mut ur, mut uw) = upstream.into_split();

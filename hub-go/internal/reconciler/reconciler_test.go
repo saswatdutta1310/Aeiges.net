@@ -105,6 +105,9 @@ func TestDriftDetectionOnAgentHelloAndChaosTTLAutoRevert(t *testing.T) {
 	if expNs == 0 || eng.ActiveChaosCount() != 1 {
 		t.Fatalf("expected active chaos TTL, expNs=%d count=%d", expNs, eng.ActiveChaosCount())
 	}
+	if ds.ProxyRoutes[0].Chaos.GetExpiresAtUnixMs() == 0 {
+		t.Fatalf("expected Chaos.ExpiresAtUnixMs to be set when TTL is given")
+	}
 
 	// Agent connects with stale config hash -> immediate ApplyState command queued.
 	cmdCh, unreg, err := eng.RegisterAgent("node-1", "arch-host", &aegisv1.AgentHello{

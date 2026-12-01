@@ -118,6 +118,8 @@ message ChaosPolicy {
   DropFault drop = 3;
   HttpFault http_fault = 4;
   ThrottleFault throttle = 5;
+  // Optional Unix epoch deadline in milliseconds; when > 0, the agent disables chaos locally once passed.
+  uint64 expires_at_unix_ms = 6;
 }
 
 message LatencyFault {

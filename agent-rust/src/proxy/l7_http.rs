@@ -4,6 +4,7 @@ use crate::proto::aegis::v1::{
 };
 use crate::proxy::flow_ring::{FlowHub, RouteMetrics};
 use crate::proxy::l4_tcp::{apply_latency_fault, split_addr};
+use crate::proxy::{active_chaos, chaos_remaining_ttl};
 use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::body::Incoming;
@@ -61,6 +62,8 @@ pub async fn serve_l7_listener(
         Client::builder(TokioExecutor::new()).build(connector);
 
     info!(route_id = %cfg.route_id, listen = %metrics.listen_addr, upstream = %cfg.upstream_addr, "L7 HTTP chaos proxy listener started");
+
+    let mut expiry_deadline = chaos_remaining_ttl(cfg.chaos.as_ref());
 
     loop {
         tokio::select! {
@@ -123,6 +126,15 @@ pub async fn serve_l7_listener(
                     }
                 }
             }
+            _ = async {
+                match expiry_deadline {
+                    Some(dur) => tokio::time::sleep(dur).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                expiry_deadline = None;
+                info!(route_id = %cfg.route_id, "L7 chaos policy expired locally; disabling fault injection");
+            }
             _ = cancel_rx.changed() => {
                 if *cancel_rx.borrow() {
                     break;
@@ -136,12 +148,7 @@ pub async fn serve_l7_listener(
 }
 
 fn should_drop_early(cfg: &ProxyRouteConfig) -> bool {
-    let Some(drop_fault) = cfg
-        .chaos
-        .as_ref()
-        .filter(|c| c.enabled)
-        .and_then(|c| c.drop.as_ref())
-    else {
+    let Some(drop_fault) = active_chaos(cfg.chaos.as_ref()).and_then(|c| c.drop.as_ref()) else {
         return false;
     };
     drop_fault.probability > 0.0 && fastrand::f64() < drop_fault.probability
@@ -178,7 +185,7 @@ async fn handle_http_request(
     let chaos: Option<&ChaosPolicy> = if bypass_chaos {
         None
     } else {
-        cfg.chaos.as_ref().filter(|c| c.enabled)
+        active_chaos(cfg.chaos.as_ref())
     };
 
     let (mut fault, delay_ns) = if force_chaos {
@@ -423,6 +430,89 @@ mod tests {
         assert_eq!(events[0].injected_fault, FaultType::HttpAbort as i32);
         assert_eq!(events[1].http_status, 200);
         assert_eq!(events[1].injected_fault, FaultType::None as i32);
+
+        let _ = cancel_tx.send(true);
+        let _ = srv.await;
+    }
+
+    #[tokio::test]
+    async fn l7_http_chaos_disables_locally_after_expires_at_unix_ms() {
+        let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_addr = upstream_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = upstream_listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let _ = sock.read(&mut buf).await;
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                        .await;
+                });
+            }
+        });
+
+        let (listener, proxy_addr) = bind_l7_listener("127.0.0.1:0").await.unwrap();
+        let expires_at_unix_ms = crate::proxy::now_unix_ms() + 100;
+        let cfg = ProxyRouteConfig {
+            route_id: "ttl-http".into(),
+            listen_addr: proxy_addr.to_string(),
+            upstream_addr: upstream_addr.to_string(),
+            protocol: ProxyProtocol::Http as i32,
+            enabled: true,
+            chaos: Some(ChaosPolicy {
+                enabled: true,
+                expires_at_unix_ms,
+                http_fault: Some(HttpFault {
+                    probability: 1.0,
+                    status_code: 503,
+                    body: "expired-test".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            connect_timeout_ms: 1000,
+        };
+
+        let metrics = RouteMetrics::new(
+            cfg.route_id.clone(),
+            proxy_addr.to_string(),
+            cfg.upstream_addr.clone(),
+            ProxyProtocol::Http,
+        );
+        let flows = FlowHub::new(32);
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+
+        let srv = tokio::spawn(serve_l7_listener(
+            listener,
+            cfg,
+            metrics.clone(),
+            flows,
+            cancel_rx,
+        ));
+
+        let client: Client<HttpConnector, Full<Bytes>> =
+            Client::builder(TokioExecutor::new()).build_http();
+
+        // Before expiry -> fault injected (503)
+        let req1 = Request::builder()
+            .method("GET")
+            .uri(format!("http://{proxy_addr}/ping"))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let resp1 = client.request(req1).await.unwrap();
+        assert_eq!(resp1.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        // Wait past expires_at_unix_ms with no hub reconciliation
+        tokio::time::sleep(Duration::from_millis(150)).await;
+
+        let req2 = Request::builder()
+            .method("GET")
+            .uri(format!("http://{proxy_addr}/ping"))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let resp2 = client.request(req2).await.unwrap();
+        assert_eq!(resp2.status(), StatusCode::OK);
+        assert_eq!(metrics.faults_injected.load(Ordering::Relaxed), 1);
 
         let _ = cancel_tx.send(true);
         let _ = srv.await;
