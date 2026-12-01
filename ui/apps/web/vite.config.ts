@@ -3,8 +3,11 @@ import react from "@vitejs/plugin-react";
 
 const hubTarget = process.env.VITE_AEGIS_HUB_URL || "http://127.0.0.1:8080";
 const wsTarget = hubTarget.replace(/^http/, "ws");
+const rawBase = process.env.VITE_BASE_PATH || "/";
+const base = rawBase.endsWith("/") ? rawBase : `${rawBase}/`;
 
 export default defineConfig({
+  base,
   plugins: [react()],
   server: {
     port: 5173,
