@@ -1,0 +1,102 @@
+name: Aegis-Net CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  proto-check:
+    name: Protobuf Schema Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install protoc
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - name: Validate .proto contracts
+        run: make proto-check
+
+  rust-agent:
+    name: Data Plane (agent-rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install protoc and build tools
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler build-essential
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent-rust
+      - name: Check formatting
+        working-directory: agent-rust
+        run: cargo fmt --check
+      - name: Run clippy
+        working-directory: agent-rust
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Run unit & integration tests
+        working-directory: agent-rust
+        run: cargo test
+      - name: Build release binary
+        working-directory: agent-rust
+        run: cargo build --release
+      - name: Upload aegisd release binary for Go E2E suite
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegisd-release
+          path: agent-rust/target/release/aegisd
+
+  go-hub:
+    name: Control Plane & E2E (hub-go)
+    needs: rust-agent
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hub-go/go.mod
+          cache-dependency-path: hub-go/go.sum
+      - name: Download compiled aegisd binary
+        uses: actions/download-artifact@v4
+        with:
+          name: aegisd-release
+          path: agent-rust/target/release
+      - name: Make aegisd executable
+        run: chmod +x agent-rust/target/release/aegisd
+      - name: Run go vet
+        working-directory: hub-go
+        run: go vet ./...
+      - name: Run go test with race detector (including E2E)
+        working-directory: hub-go
+        run: go test -race -v ./...
+      - name: Build hub and operator CLI binaries
+        working-directory: hub-go
+        run: |
+          go build -trimpath -o bin/aegis-hub ./cmd/aegis-hub
+          go build -trimpath -o bin/aegisctl ./cmd/aegisctl
+
+  ui:
+    name: Presentation Plane (ui)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Install dependencies
+        working-directory: ui
+        run: pnpm install --frozen-lockfile
+      - name: Build @aegis/core, @aegis/web, @aegis/tui
+        working-directory: ui
+        run: pnpm -r build
+      - name: Run UI tests
+        working-directory: ui
+        run: pnpm -r test

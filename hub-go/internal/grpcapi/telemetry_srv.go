@@ -12,6 +12,7 @@ import (
 	"github.com/aegis-net/aegis-hub/internal/store"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -41,6 +42,7 @@ func NewTelemetryServer(b *broker.Broker, st *store.Store, rec *reconciler.Engin
 // StreamTelemetry ingests bidirectional TelemetryFrame streams from aegisd agents
 // and emits TelemetryAck watermarks and backpressure/cadence hints.
 func (s *TelemetryServer) StreamTelemetry(stream grpc.BidiStreamingServer[aegisv1.TelemetryFrame, aegisv1.TelemetryAck]) error {
+	_ = stream.SendHeader(metadata.MD{})
 	for {
 		frame, err := stream.Recv()
 		if errors.Is(err, io.EOF) {

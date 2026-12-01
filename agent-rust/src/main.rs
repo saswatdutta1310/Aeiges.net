@@ -26,6 +26,18 @@ use transport::TransportState;
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+#[repr(transparent)]
+struct SyncCStrPtr(*const std::ffi::c_char);
+unsafe impl Sync for SyncCStrPtr {}
+
+// Baked-in jemalloc tuning (mirrors .cargo/config.toml) so RSS stays <8 MB
+// even if built from a different working directory without .cargo/config.toml.
+#[allow(non_upper_case_globals)]
+#[export_name = "_rjem_malloc_conf"]
+static RJEM_MALLOC_CONF: SyncCStrPtr = SyncCStrPtr(
+    c"background_thread:true,narenas:2,dirty_decay_ms:100,muzzy_decay_ms:100,thp:never,metadata_thp:disabled".as_ptr(),
+);
+
 fn main() -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt()

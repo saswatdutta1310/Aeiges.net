@@ -117,7 +117,15 @@ pub fn read_accounting(cg_dir: &Path) -> (u64, u64) {
 }
 
 pub fn remove_cgroup(cg_dir: &Path) {
-    let _ = fs::remove_dir(cg_dir);
+    let _ = fs::write(cg_dir.join("cgroup.kill"), "1");
+    for attempt in 0..10 {
+        match fs::remove_dir(cg_dir) {
+            Ok(()) => return,
+            Err(_) if !cg_dir.exists() => return,
+            Err(_) if attempt < 9 => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Err(_) => return,
+        }
+    }
 }
 
 #[cfg(test)]

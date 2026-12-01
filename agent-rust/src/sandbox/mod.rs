@@ -67,8 +67,12 @@ impl SandboxManager {
 
             if needs_respawn {
                 if self.sandboxes.contains_key(id) {
-                    self.stop_sandbox(id, Signal::SIGTERM);
-                    self.reap_and_update();
+                    if wants_running {
+                        self.stop_sandbox(id, Signal::SIGTERM);
+                        self.reap_and_update();
+                    } else {
+                        self.stop_and_remove(id);
+                    }
                 }
                 if wants_running {
                     if let Err(err) = self.spawn_sandbox((*spec).clone()) {
@@ -191,7 +195,15 @@ impl SandboxManager {
     }
 
     fn stop_and_remove(&mut self, sandbox_id: &str) {
-        self.stop_sandbox(sandbox_id, Signal::SIGKILL);
+        if let Some(sbx) = self.sandboxes.get_mut(sandbox_id) {
+            if let Some(pid) = sbx.pid.take() {
+                if let Ok(raw_pid) = i32::try_from(pid) {
+                    let p = Pid::from_raw(raw_pid);
+                    let _ = kill(p, Signal::SIGKILL);
+                    let _ = nix::sys::wait::waitpid(p, None);
+                }
+            }
+        }
         self.reap_and_update();
         if let Some(sbx) = self.sandboxes.remove(sandbox_id) {
             if let Some(cg) = sbx.cgroup_path {
@@ -201,6 +213,9 @@ impl SandboxManager {
     }
 
     pub fn reap_and_update(&mut self) {
+        if self.sandboxes.values().all(|s| s.pid.is_none()) {
+            return;
+        }
         for (pid, status) in reap_zombies() {
             for sbx in self.sandboxes.values_mut() {
                 if sbx.pid == Some(pid) {
@@ -220,8 +235,8 @@ impl SandboxManager {
                             sbx.state = SandboxLifecycleState::SandboxLifecycleStopped;
                         }
                     }
-                    if let Some(ref cg) = sbx.cgroup_path {
-                        remove_cgroup(cg);
+                    if let Some(cg) = sbx.cgroup_path.take() {
+                        remove_cgroup(&cg);
                     }
                 }
             }

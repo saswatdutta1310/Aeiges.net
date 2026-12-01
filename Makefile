@@ -52,7 +52,7 @@ proto-go: proto-check ## Generate Go Protobuf and gRPC bindings
 proto-rust: proto-check ## Trigger Rust prost/tonic build script codegen
 	@if [ -f "$(AGENT_DIR)/Cargo.toml" ]; then \
 		echo "==> Compiling Rust Protobuf bindings via build.rs..."; \
-		cargo check --manifest-path $(AGENT_DIR)/Cargo.toml; \
+		cd $(AGENT_DIR) && cargo check; \
 	else \
 		echo "==> Skipping proto-rust: $(AGENT_DIR)/Cargo.toml not initialized yet (Phase 2)"; \
 	fi
@@ -73,7 +73,7 @@ proto-ts: proto-check ## Generate TypeScript Protobuf bindings for @aegis/core
 proto: proto-go proto-rust proto-ts ## Compile Protobuf contracts for all languages
 
 build-agent: ## Build Rust data-plane daemon (aegisd)
-	cargo build --release --manifest-path $(AGENT_DIR)/Cargo.toml
+	cd $(AGENT_DIR) && cargo build --release
 
 build-hub: ## Build Go control-plane daemon (aegis-hub)
 	cd $(HUB_DIR) && go build -trimpath -o bin/aegis-hub ./cmd/aegis-hub
@@ -87,7 +87,7 @@ build-ui: ## Build Presentation Plane monorepo (@aegis/core, web, tui)
 build: build-agent build-hub build-ctl build-ui ## Build all planes
 
 test-agent: ## Run Rust unit/integration tests
-	cargo test --manifest-path $(AGENT_DIR)/Cargo.toml
+	cd $(AGENT_DIR) && cargo test
 
 test-hub: ## Run Go control-plane tests with race detector
 	cd $(HUB_DIR) && go test -race ./...

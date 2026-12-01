@@ -12,11 +12,11 @@ pub struct AgentConfig {
     #[arg(long, env = "AEGIS_NODE_ID")]
     pub node_id: Option<String>,
 
-    /// Control plane endpoint (e.g. http://127.0.0.1:50051 or unix:///run/aegis/aegis-hub.sock).
+    /// Control plane endpoint (e.g. http://127.0.0.1:9090 or unix:///run/aegis/aegis-hub.sock).
     #[arg(
         long,
         env = "AEGIS_HUB_ENDPOINT",
-        default_value = "http://127.0.0.1:50051"
+        default_value = "http://127.0.0.1:9090"
     )]
     pub hub_endpoint: String,
 

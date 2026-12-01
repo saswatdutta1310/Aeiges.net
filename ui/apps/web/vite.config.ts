@@ -27,5 +27,13 @@ export default defineConfig({
   build: {
     outDir: "dist",
     sourcemap: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "flow-vendor": ["@xyflow/react"],
+          "viz-vendor": ["uplot", "@tanstack/react-virtual"],
+        },
+      },
+    },
   },
 });

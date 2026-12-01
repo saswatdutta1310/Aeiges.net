@@ -115,12 +115,8 @@ async fn run_telemetry_session(
     let mut client = TelemetryServiceClient::new(channel);
     let (tx, rx) = mpsc::channel::<TelemetryFrame>(16);
 
-    let response = client
-        .stream_telemetry(ChannelStream { rx })
-        .await
-        .map_err(Box::new)?;
-    let mut inbound = response.into_inner();
-
+    // Spawn outbound feeder BEFORE awaiting stream_telemetry() so the initial
+    // TelemetryFrame is sent immediately and doesn't deadlock waiting for server headers.
     let state_send = state.clone();
     let mut shutdown_send = shutdown_rx.clone();
     let sender_task = tokio::spawn(async move {
@@ -148,6 +144,15 @@ async fn run_telemetry_session(
             }
         }
     });
+
+    let response = match client.stream_telemetry(ChannelStream { rx }).await {
+        Ok(resp) => resp,
+        Err(status) => {
+            sender_task.abort();
+            return Err(Box::new(status));
+        }
+    };
+    let mut inbound = response.into_inner();
 
     loop {
         tokio::select! {
