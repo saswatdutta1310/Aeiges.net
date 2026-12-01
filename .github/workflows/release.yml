@@ -1,0 +1,159 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-rust:
+    name: Build aegisd (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            cross: false
+          - arch: aarch64
+            target: aarch64-unknown-linux-gnu
+            cross: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install protoc and C toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler build-essential
+          if [ "${{ matrix.cross }}" = "true" ]; then
+            sudo apt-get install -y gcc-aarch64-linux-gnu
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent-rust
+          key: ${{ matrix.target }}
+
+      - name: Build aegisd release binary
+        working-directory: agent-rust
+        env:
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          JEMALLOC_SYS_WITH_LG_PAGE: "16"
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package aegisd tarball
+        run: |
+          mkdir -p dist
+          cp "agent-rust/target/${{ matrix.target }}/release/aegisd" dist/aegisd
+          chmod +x dist/aegisd
+          tar -C dist -czf "aegisd-${{ github.ref_name }}-linux-${{ matrix.arch }}.tar.gz" aegisd
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aegisd-${{ matrix.arch }}
+          path: aegisd-${{ github.ref_name }}-linux-${{ matrix.arch }}.tar.gz
+
+  build-go:
+    name: Build aegis-hub & aegisctl (${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goarch: amd64
+            arch: x86_64
+          - goarch: arm64
+            arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hub-go/go.mod
+          cache-dependency-path: hub-go/go.sum
+
+      - name: Build aegis-hub and aegisctl
+        working-directory: hub-go
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p ../dist
+          go build -trimpath -ldflags="-s -w" -o ../dist/aegis-hub ./cmd/aegis-hub
+          go build -trimpath -ldflags="-s -w" -o ../dist/aegisctl ./cmd/aegisctl
+
+      - name: Package Go binaries
+        run: |
+          tar -C dist -czf "aegis-hub-${{ github.ref_name }}-linux-${{ matrix.arch }}.tar.gz" aegis-hub
+          tar -C dist -czf "aegisctl-${{ github.ref_name }}-linux-${{ matrix.arch }}.tar.gz" aegisctl
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-binaries-${{ matrix.arch }}
+          path: |
+            aegis-hub-${{ github.ref_name }}-linux-${{ matrix.arch }}.tar.gz
+            aegisctl-${{ github.ref_name }}-linux-${{ matrix.arch }}.tar.gz
+
+  build-web:
+    name: Build Web Console zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Install and build web bundle
+        working-directory: ui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @aegis/core build
+          pnpm --filter @aegis/web build
+
+      - name: Zip web dist bundle
+        run: |
+          (cd ui/apps/web/dist && zip -r "../../../../aegis-web-${{ github.ref_name }}.zip" .)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aegis-web
+          path: aegis-web-${{ github.ref_name }}.zip
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-rust, build-go, build-web]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: release-assets
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*
