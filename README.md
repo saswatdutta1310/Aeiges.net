@@ -162,6 +162,7 @@ node ui/apps/tui/dist/index.js --hub http://127.0.0.1:8080
 | `-flows-ttl` | — | `6h` | BadgerDB retention TTL for proxy flow events |
 | `-gc-interval` | — | `5m` | BadgerDB `RunValueLogGC(0.5)` interval |
 | `-auth-token` | `AEGIS_AUTH_TOKEN` | `""` | Optional bearer token required on HTTP/WS and gRPC |
+| `-allowed-origins` | `AEGIS_ALLOWED_ORIGINS` | `""` | Comma-separated additional allowed WebSocket origins |
 
 ### `aegisd` (`agent-rust`)
 
@@ -185,8 +186,10 @@ node ui/apps/tui/dist/index.js --hub http://127.0.0.1:8080
 
 ## Security
 
-- **Localhost by default:** `aegis-hub` defaults to `127.0.0.1:9090` and `127.0.0.1:8080`.
-- **Optional shared bearer token:** Pass `-auth-token` / `AEGIS_AUTH_TOKEN` to `aegis-hub`, `--auth-token` to `aegisd`, `--token` to `aegisctl`, or enter it in the Web Console's **Hub ⚙** settings (`Authorization: Bearer <token>` on REST/gRPC and `?token=<token>` on `/ws`).
+- **Localhost by default:** `aegis-hub` and `deploy/docker-compose.yml` bind/publish to `127.0.0.1:9090` and `127.0.0.1:8080` by default.
+- **Optional shared bearer token:** Pass `-auth-token` / `AEGIS_AUTH_TOKEN` to `aegis-hub`, `--auth-token` to `aegisd`, `--token` to `aegisctl`, or enter it in the Web Console's **Hub ⚙** settings (`Authorization: Bearer <token>` on `/api/v1/*` and gRPC, and `?token=<token>` on `/ws`). Note that `/healthz` and `/metrics` remain unauthenticated.
+- **WebSocket origin allowlist:** `/ws` restricts browser `Origin` headers to same-host and localhost patterns by default; extend with `-allowed-origins` / `AEGIS_ALLOWED_ORIGINS` for remote UI origins.
+- **Input validation:** Chaos and route endpoints validate probabilities in `[0, 1]`, `delay_ms`/`jitter_ms` in `0..60000`, HTTP status codes in `100..599`, chaos TTLs up to `24h`, valid `host:port` addresses, and up to `64` routes per node (returning HTTP `400` JSON errors on invalid input).
 - **No built-in TLS yet:** gRPC and HTTP/WebSocket traffic are plaintext by default. Do not expose `aegis-hub` or `aegisd` directly to untrusted networks without TLS termination or an SSH/VPN tunnel.
 - **Sandboxes are not a security boundary:** `aegisd` uses Linux namespaces and `cgroups v2` for resource accounting and test isolation without seccomp filters, `pivot_root`, or capability dropping. Never run untrusted or hostile workloads inside an `aegisd` sandbox. See [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
