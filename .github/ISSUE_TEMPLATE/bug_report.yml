@@ -1,0 +1,58 @@
+name: Bug Report
+description: Report a bug in agent-rust, hub-go, aegisctl, or the web/TUI dashboards
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please verify whether you are running on Linux with cgroups v2 or in browser demo mode (`?demo=1`).
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - agent-rust (aegisd)
+        - hub-go (aegis-hub)
+        - aegisctl (CLI)
+        - ui/apps/web (Web Dashboard)
+        - ui/apps/tui (Terminal UI)
+        - ui/packages/core (SDK / Demo mode)
+        - proto / build / CI
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear description of what happened and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Exact flags, commands, or URL parameters used.
+      placeholder: |
+        1. Start aegis-hub with ...
+        2. Run aegisd with ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, kernel version (`uname -a`), Go/Rust/Node versions, or browser (if UI/demo).
+      placeholder: |
+        - OS / Kernel:
+        - cgroups v2 enabled: yes/no
+        - Browser / Node version (if UI):
+        - Commit SHA:
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error output
+      render: shell
