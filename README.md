@@ -6,7 +6,6 @@ A tiny Rust agent for live Linux telemetry, a chaos proxy and sandboxes, with a 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <!-- TODO: Record a terminal + web dashboard walkthrough and save it as docs/demo.gif -->
-![Aegis-Net live telemetry and chaos proxy demo](docs/demo.gif)
 
 > [!WARNING]
 > **Alpha.** Run on localhost or a trusted network only. The agent needs Linux with cgroups v2.
